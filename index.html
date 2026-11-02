@@ -20,10 +20,8 @@
     <header class="top">
       <a class="wordmark" href="#/photos">flow</a>
       <nav class="sections" aria-label="Sections">
-        <a href="#/photos" data-nav="photos">Photos</a>
-        <a href="#/favs" data-nav="favs">Favourites</a>
-        <a href="#/videos" data-nav="videos">Videos</a>
-        <a href="#/albums" data-nav="albums">Albums</a>
+        <a href="#/albums" data-nav="albums">Library</a>
+        <a href="#/photos" data-nav="photos">All photos</a>
       </nav>
       <label class="search">
         <span class="sr-only">Search</span>
@@ -31,11 +29,17 @@
         <input
           id="q"
           type="search"
-          placeholder="Search prompts. Try #tag or -word"
+          placeholder="Search prompts, models, projects"
           autocomplete="off"
         />
       </label>
       <div class="top-actions">
+        <span
+          class="status"
+          id="status"
+          role="status"
+          aria-live="polite"
+        ></span>
         <button
           class="icon-btn"
           type="button"
@@ -69,17 +73,11 @@
     <main id="main" class="main" tabindex="-1"><div id="view"></div></main>
 
     <nav class="bottombar" aria-label="Sections">
-      <a href="#/photos" data-nav="photos"
-        ><span data-icon="photos"></span>Photos</a
-      >
-      <a href="#/favs" data-nav="favs"
-        ><span data-icon="star"></span>Favourites</a
-      >
-      <a href="#/videos" data-nav="videos"
-        ><span data-icon="video"></span>Videos</a
-      >
       <a href="#/albums" data-nav="albums"
-        ><span data-icon="album"></span>Albums</a
+        ><span data-icon="album"></span>Library</a
+      >
+      <a href="#/photos" data-nav="photos"
+        ><span data-icon="photos"></span>All photos</a
       >
     </nav>
 

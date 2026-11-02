@@ -4,25 +4,22 @@ const HAS_PICKER = 'showDirectoryPicker' in window;
 const IMG_RE = /\.(jpe?g|png|webp|gif)$/i;
 const VID_RE = /\.(mp4|webm|mov)$/i;
 const MEDIA_RE = /\.(jpe?g|png|webp|gif|mp4|webm|mov)$/i;
-const GAP = 16;
-const GAP_ROW = 28;
-const CAP_H = 46;
+let REM = 16, GAP = 16, GAP_ROW = 28, CAP_H = 46;
+const R = (px) => `${(px / REM).toFixed(4)}rem`;
+function syncUnits() {
+  REM = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  GAP = REM;
+  GAP_ROW = REM * 1.75;
+  CAP_H = REM * 2.875;
+}
+const capH = () => (S.page.name === 'photos' ? 0 : CAP_H);
 const BAND = 1200;
 const THUMB_MAX = 520;
 const THUMB_JOBS = 3;
 
-const COLOURS = ['red', 'blue', 'green', 'black', 'white', 'yellow', 'pink', 'purple', 'orange', 'brown', 'grey', 'gray', 'beige', 'navy', 'gold', 'silver'];
-const COLOUR_RE = new RegExp(`\\b(${COLOURS.join('|')})\\b`, 'gi');
-const FILTER0 = {
-  type: '',
-  model: '',
-  period: ''
-};
-const SIZE = {
-  columns: 260,
-  grid: 200,
-  mixed: 220
-};
+const FILTER0 = { type: '', model: '', period: '' };
+const PRESETS = { columns: [150, 220, 300, 400], grid: [120, 170, 230, 300], mixed: [160, 230, 320, 420] };
+const ZOOM_LABELS = ['S', 'M', 'L', 'XL'];
 
 const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
@@ -51,46 +48,23 @@ const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="cu
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;'
-} [c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uniq = (a) => [...new Set(a)];
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
-const ymd = (ts) => {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-const monthName = (m) => new Date(`${m}-01T12:00`).toLocaleDateString(undefined, {
-  month: 'long'
-});
-const fmtDate = (ts) => (ts ? new Date(ts).toLocaleDateString(undefined, {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric'
-}) : 'No date');
+const ymd = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const monthName = (m) => new Date(`${m}-01T12:00`).toLocaleDateString(undefined, { month: 'long' });
+const dateShort = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fmtDate = (ts) => (ts ? dateShort.format(new Date(ts)) : 'No date');
 const fmtBytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const optsOf = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('');
-const debounce = (fn, ms) => {
-  let t;
-  return (...a) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...a), ms);
-  };
-};
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 const DB = (() => {
   let db = null;
   const open = () => new Promise((res, rej) => {
     const r = indexedDB.open('flow', 1);
     r.onupgradeneeded = () => ['meta', 'thumbs', 'user', 'handles'].forEach((n) => r.result.createObjectStore(n));
-    r.onsuccess = () => {
-      db = r.result;
-      res();
-    };
+    r.onsuccess = () => { db = r.result; res(); };
     r.onerror = () => rej(r.error);
     r.onblocked = () => rej(new Error('database blocked'));
   });
@@ -114,56 +88,34 @@ const DB = (() => {
 
 const S = {
   items: [],
+  takeout: { projects: [], collections: [], characters: [], stacks: [] },
   byId: new Map(),
   user: new Map(),
   albums: [],
   prefs: {},
   root: null,
   needsPerm: false,
+  peerIndex: null,
+  reading: false,
+  infos: {},
   files: new Map(),
-  page: {
-    name: 'photos',
-    arg: ''
-  },
+  page: { name: 'photos', arg: '' },
   base: null,
   metaExtra: '',
-  layout: 'columns',
-  size: SIZE.columns,
-  sort: 'newest',
-  q: '',
-  f: {
-    ...FILTER0
-  },
-  showHidden: false,
+  layout: 'mixed', zoom: 1, size: PRESETS.mixed[1], gridCrop: false, sort: 'newest',
+  q: '', f: { ...FILTER0 },
   sel: new Set(),
-  list: [],
-  lastList: [],
+  list: [], lastList: [],
   noticeShown: false,
-  dupGroups: null,
 };
-const V = {
-  ids: [],
-  i: 0,
-  url: null,
-  zoom: false,
-  token: null
-};
-const LAY = {
-  blocks: [],
-  bands: new Map(),
-  mounted: new Map(),
-  height: 0
-};
+const V = { ids: [], i: 0, url: null, zoom: false, token: null };
+const LAY = { blocks: [], bands: new Map(), mounted: new Map(), height: 0 };
 
 const U = (id) => S.user.get(id) || {};
 const isFav = (it) => U(it.id).fav ?? it.takeoutFav;
 const hayCache = new Map();
-
 function setU(id, patch) {
-  const rec = {
-    ...U(id),
-    ...patch
-  };
+  const rec = { ...U(id), ...patch };
   S.user.set(id, rec);
   hayCache.delete(id);
   DB.put('user', id, rec);
@@ -173,10 +125,7 @@ const saveAlbums = () => DB.put('user', '__albums', S.albums);
 function parseDate(s) {
   if (!s) return null;
   const m = String(s).trim().match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(?:\.(\d+))?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/);
-  if (!m) {
-    const t = Date.parse(s);
-    return isNaN(t) ? null : t;
-  }
+  if (!m) { const t = Date.parse(s); return isNaN(t) ? null : t; }
   let tz = m[4] || '';
   if (tz && tz !== 'Z') tz = tz.includes(':') ? tz : /^[+-]\d{2}$/.test(tz) ? `${tz}:00` : `${tz.slice(0, 3)}:${tz.slice(3)}`;
   const sec = m[2].length === 5 ? `${m[2]}:00` : m[2];
@@ -189,50 +138,23 @@ function parseDate(s) {
 async function readDims(file) {
   const buf = new Uint8Array(await file.slice(0, 98304).arrayBuffer());
   const dv = new DataView(buf.buffer);
-  if (buf[0] === 0x89 && buf[1] === 0x50) return {
-    w: dv.getUint32(16),
-    h: dv.getUint32(20)
-  };
-  if (buf[0] === 0x47 && buf[1] === 0x49) return {
-    w: dv.getUint16(6, true),
-    h: dv.getUint16(8, true)
-  };
+  if (buf[0] === 0x89 && buf[1] === 0x50) return { w: dv.getUint32(16), h: dv.getUint32(20) };
+  if (buf[0] === 0x47 && buf[1] === 0x49) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
   if (buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45) {
     const tag = String.fromCharCode(buf[12], buf[13], buf[14], buf[15]);
-    if (tag === 'VP8X') return {
-      w: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)),
-      h: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16))
-    };
-    if (tag === 'VP8 ') return {
-      w: dv.getUint16(26, true) & 0x3fff,
-      h: dv.getUint16(28, true) & 0x3fff
-    };
-    if (tag === 'VP8L') {
-      const b = dv.getUint32(21, true);
-      return {
-        w: (b & 0x3fff) + 1,
-        h: ((b >> 14) & 0x3fff) + 1
-      };
-    }
+    if (tag === 'VP8X') return { w: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)), h: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)) };
+    if (tag === 'VP8 ') return { w: dv.getUint16(26, true) & 0x3fff, h: dv.getUint16(28, true) & 0x3fff };
+    if (tag === 'VP8L') { const b = dv.getUint32(21, true); return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 }; }
     return null;
   }
   if (buf[0] === 0xff && buf[1] === 0xd8) {
     let i = 2;
     while (i + 9 < buf.length) {
-      if (buf[i] !== 0xff) {
-        i++;
-        continue;
-      }
+      if (buf[i] !== 0xff) { i++; continue; }
       const m = buf[i + 1];
-      if (m === 0xff) {
-        i++;
-        continue;
-      }
+      if (m === 0xff) { i++; continue; }
       if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
-        return {
-          h: dv.getUint16(i + 5),
-          w: dv.getUint16(i + 7)
-        };
+        return { h: dv.getUint16(i + 5), w: dv.getUint16(i + 7) };
       }
       const len = dv.getUint16(i + 2);
       if (len < 2) break;
@@ -246,54 +168,42 @@ function derive(it) {
   it.ts = parseDate(it.createdAt);
   const r = it.width && it.height ? it.width / it.height : (it.isVideo ? 16 / 9 : 4 / 3);
   it.ratio = Math.min(3, Math.max(0.33, r));
-  it.smart = uniq(((it.prompt || '').match(COLOUR_RE) || []).map((c) => c.toLowerCase()));
   return it;
 }
 
 function hay(it) {
   let h = hayCache.get(it.id);
   if (h === undefined) {
-    const u = U(it.id);
-    h = [it.prompt, it.model, it.project, it.collection, it.file, it.source, u.notes, ...(u.tags || []), ...it.smart]
+    h = [it.prompt, it.model, it.project, it.collection, it.file, it.source]
       .filter(Boolean).join(' ').toLowerCase();
     hayCache.set(it.id, h);
   }
   return h;
 }
-const tagsOf = (it) => [...(U(it.id).tags || []), ...it.smart].map((t) => t.toLowerCase());
-
-function parseQuery(q) {
-  const inc = [],
-    exc = [],
-    tags = [];
-  for (const t of q.toLowerCase().split(/\s+/).filter(Boolean)) {
-    if (t[0] === '#' && t.length > 1) tags.push(t.slice(1));
-    else if (t[0] === '-' && t.length > 1) exc.push(t.slice(1));
-    else inc.push(t);
-  }
-  return {
-    inc,
-    exc,
-    tags
-  };
-}
-
 function applyFilters(base) {
-  const Q = parseQuery(S.q);
+  const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
   const f = S.f;
   return base.filter((it) => {
-    if (!S.showHidden && U(it.id).hidden) return false;
     if (f.type === 'photo' && it.isVideo) return false;
     if (f.type === 'video' && !it.isVideo) return false;
     if (f.model && it.model !== f.model) return false;
     if (f.period && !(it.ts && ymd(it.ts).startsWith(f.period))) return false;
-    const h = hay(it),
-      tg = tagsOf(it);
-    return Q.inc.every((t) => h.includes(t)) &&
-      !Q.exc.some((t) => h.includes(t)) &&
-      Q.tags.every((t) => tg.includes(t));
+    const h = hay(it);
+    return words.every((w) => h.includes(w));
   });
 }
+
+const peerIndexFor = () => {
+  if (S.peerIndex) return S.peerIndex;
+  S.peerIndex = new Map();
+  for (const o of S.items) {
+    const k = normPrompt(o.prompt);
+    if (!k) continue;
+    if (!S.peerIndex.has(k)) S.peerIndex.set(k, []);
+    S.peerIndex.get(k).push(o);
+  }
+  return S.peerIndex;
+};
 
 function sortItems(list) {
   const dir = S.sort === 'oldest' ? 1 : -1;
@@ -304,10 +214,7 @@ async function* walk(dir, prefix = '') {
   for await (const [name, h] of dir.entries()) {
     const path = prefix + name;
     if (h.kind === 'directory') yield* walk(h, `${path}/`);
-    else yield {
-      path,
-      get: () => h.getFile()
-    };
+    else yield { path, get: () => h.getFile() };
   }
 }
 
@@ -324,12 +231,17 @@ async function fileOf(it) {
     const f = await (await (await dirOf(it)).getFileHandle(it.file)).getFile();
     S.files.set(it.id, f);
     return f;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 async function scan(src) {
+  S.reading = true;
+  setStatus();
+  try { await scanLibrary(src); }
+  finally { S.reading = false; setStatus(); }
+}
+
+async function scanLibrary(src) {
   progress('Reading folder');
   const entries = [];
   for await (const e of src) entries.push(e);
@@ -339,69 +251,64 @@ async function scan(src) {
   let media = entries.filter((e) => MEDIA_RE.test(e.path) && inMedia(e.path));
   if (!media.length) media = entries.filter((e) => MEDIA_RE.test(e.path));
 
-  const jsonOf = async (e) => {
-    try {
-      return JSON.parse(await (await e.get()).text());
-    } catch {
-      return null;
-    }
-  };
+  const jsonOf = async (e) => { try { return JSON.parse(await (await e.get()).text()); } catch { return null; } };
   const named = (n) => entries.find((e) => base(e.path).toLowerCase() === n);
-  const projects = {},
-    collections = {},
-    editPrompt = new Map(),
-    infoBy = new Map();
+  const jsonList = async (file, key) => { const e = named(file); return e ? (await jsonOf(e))?.[key] || [] : []; };
 
-  const pj = named('projects.json');
-  for (const p of ((pj && await jsonOf(pj))?.projects || [])) projects[p.projectId] = p.name;
-  const cj = named('collections.json');
-  for (const c of ((cj && await jsonOf(cj))?.collections || [])) collections[c.collectionId] = c.name;
-  const ej = named('edit_stacks.json');
-  for (const s of ((ej && await jsonOf(ej))?.editStacks || [])) {
-    for (const m of s.editStackMedia || [])
-      if (m.prompt) editPrompt.set(m.mediaId, m.prompt);
-  }
-  for (const e of entries.filter((x) => /_metadata\.json$/i.test(x.path))) {
-    for (const en of (await jsonOf(e))?.mediaEntries || []) infoBy.set(String(en.mediaId), en);
-  }
+  const stacksRaw = await jsonList('edit_stacks.json', 'editStacks');
+  const takeout = {
+    projects: (await jsonList('projects.json', 'projects')).map((p) => ({ id: p.projectId, name: p.name || 'Untitled', ts: parseDate(p.createdAt) })),
+    collections: (await jsonList('collections.json', 'collections')).map((c) => ({ id: c.collectionId, name: c.name || 'Untitled', parentId: c.parentCollectionId || '', projectId: c.projectId || '', ts: parseDate(c.createdAt) })),
+    characters: (await jsonList('characters.json', 'characters')).map((c) => ({ id: c.characterId, name: c.name || '', projectId: c.projectId || '', ts: parseDate(c.createdAt) })),
+    stacks: stacksRaw.map((s) => ({ name: s.stackName || '', projectId: s.projectId || '', primaryId: String(s.primaryMediaId || ''), mediaIds: (s.editStackMedia || []).map((m) => String(m.mediaId)), ts: parseDate((s.editStackMedia || [])[0]?.createdAt) })),
+  };
+  const projectName = Object.fromEntries(takeout.projects.map((p) => [p.id, p.name]));
+  const collectionName = Object.fromEntries(takeout.collections.map((c) => [c.id, c.name]));
+  const editPrompt = new Map();
+  for (const s of stacksRaw) for (const m of s.editStackMedia || []) if (m.prompt) editPrompt.set(String(m.mediaId), m.prompt);
+  const infoBy = new Map();
+  const metaFiles = entries.filter((x) => /_metadata\.json$/i.test(x.path));
+  for (const en of (await mapLimit(metaFiles, 8, jsonOf))) for (const m of en?.mediaEntries || []) infoBy.set(String(m.mediaId), m);
 
-  const items = [],
-    seen = new Set();
-  let n = 0;
-  for (const e of media) {
-    n++;
-    if (n % 20 === 0 || n === media.length) progress('Reading photos', n, media.length);
+  /* Files whose name, size and modification time are unchanged keep their saved dimensions. */
+  const known = new Map(S.items.map((i) => [i.key, i]));
+  let done = 0;
+  const read = await mapLimit(media, 12, async (e) => {
     const file = await e.get();
     const stem = file.name.replace(MEDIA_RE, '');
     const info = infoBy.get(stem) || null;
-    let id = stem;
-    if (seen.has(id)) id = `${stem}-${n}`;
-    seen.add(id);
-    const isVideo = VID_RE.test(file.name);
-    let width = info?.dimensions?.width || 0;
-    let height = info?.dimensions?.height || 0;
+    const key = `${file.name}|${file.size}|${file.lastModified}`;
+    const old = known.get(key);
+    let width = info?.dimensions?.width || old?.width || 0;
+    let height = info?.dimensions?.height || old?.height || 0;
     if (!width && IMG_RE.test(file.name)) {
       const d = await readDims(file).catch(() => null);
-      if (d) {
-        width = d.w;
-        height = d.h;
-      }
+      if (d) { width = d.w; height = d.h; }
     }
+    if (++done % 50 === 0 || done === media.length) progress('Reading photos', done, media.length);
+    return { e, file, stem, info, key, width, height };
+  });
+
+  const items = [], seen = new Set(), infos = {};
+  for (const { e, file, stem, info, key, width, height } of read) {
+    let id = stem;
+    if (seen.has(id)) id = `${stem}-${items.length}`;
+    seen.add(id);
     S.files.set(id, file);
+    if (info) infos[id] = info;
     items.push(derive({
-      id,
-      file: file.name,
+      id, file: file.name,
       dir: e.path.split('/').slice(0, -1).join('/'),
-      key: `${file.name}|${file.size}|${file.lastModified}`,
-      size: file.size,
-      isVideo,
+      key, size: file.size,
+      isVideo: VID_RE.test(file.name),
       createdAt: info?.createdAt || null,
       prompt: info?.generationInputs?.prompt || editPrompt.get(stem) || '',
       model: info?.modelName || '',
-      project: info?.project || projects[info?.projectId] || '',
-      collection: info?.collection || collections[info?.collectionId] || '',
-      width,
-      height,
+      project: info?.project || projectName[info?.projectId] || '',
+      projectId: info?.projectId || '',
+      collection: info?.collection || collectionName[info?.collectionId] || '',
+      collectionId: info?.collectionId || '',
+      width, height,
       takeoutFav: !!info?.isFavorited,
       source: String(info?.source || '').toLowerCase(),
       hasInfo: !!info,
@@ -409,23 +316,40 @@ async function scan(src) {
   }
 
   S.items = items;
+  S.infos = infos;
+  await DB.put('meta', 'infos', infos);
   S.byId = new Map(items.map((i) => [i.id, i]));
+  S.peerIndex = null;
+  S.takeout = takeout;
   S.needsPerm = false;
   hayCache.clear();
   await DB.put('meta', 'index', items);
+  await DB.put('meta', 'takeout', takeout);
   progressDone();
-  render();
+  route();
   probeVideos();
   if (!items.length) toast('No photos or videos found in that folder.');
+}
+
+/* Runs fn over items with at most `limit` in flight, keeping the input order. */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const k = next++;
+      out[k] = await fn(items[k], k);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 async function pickFolder() {
   if (!HAS_PICKER) return $('#fileFallback').click();
   let dir;
   try {
-    dir = await window.showDirectoryPicker({
-      mode: 'readwrite'
-    });
+    dir = await window.showDirectoryPicker({ mode: 'readwrite' });
   } catch (err) {
     if (err && err.name === 'AbortError') return;
     toast('The folder picker was blocked. Choose the folder with the classic picker.');
@@ -436,16 +360,26 @@ async function pickFolder() {
   return scan(walk(dir));
 }
 
+
+/* Refresh the library from the remembered folder. Asks for permission if the browser needs it. */
 async function reconnect() {
   if (!S.root) return pickFolder();
   let p = 'denied';
-  try {
-    p = await S.root.requestPermission({
-      mode: 'readwrite'
-    });
-  } catch {}
+  try { p = await S.root.requestPermission({ mode: 'readwrite' }); } catch {}
   if (p !== 'granted') return toast('Folder access was not granted');
   return scan(walk(S.root));
+}
+
+async function forget() {
+  await Promise.all([DB.clear('meta'), DB.clear('thumbs'), DB.clear('handles')]);
+  for (const u of thumbURL.values()) URL.revokeObjectURL(u);
+  thumbURL.clear();
+  S.files.clear();
+  S.items = []; S.byId = new Map(); S.root = null; S.needsPerm = false; S.infos = {};
+  S.takeout = { projects: [], collections: [], characters: [], stacks: [] };
+  S.sel.clear(); hayCache.clear(); S.peerIndex = null;
+  render();
+  toast('Folder and previews forgotten. Favourites and albums stay.');
 }
 
 function onFallback(e) {
@@ -454,36 +388,23 @@ function onFallback(e) {
   if (!files.length) return;
   S.root = null;
   DB.del('handles', 'root');
-  scan(files.map((f) => ({
-    path: f.webkitRelativePath || f.name,
-    get: async () => f
-  })));
+  scan(files.map((f) => ({ path: f.webkitRelativePath || f.name, get: async () => f })));
 }
 
 const jobQ = [];
 let jobBusy = 0;
-
 function runQueued(fn, front) {
   return new Promise((res, rej) => {
-    const job = {
-      fn,
-      res,
-      rej
-    };
-    if (front) jobQ.unshift(job);
-    else jobQ.push(job);
+    const job = { fn, res, rej };
+    if (front) jobQ.unshift(job); else jobQ.push(job);
     pumpJobs();
   });
 }
-
 function pumpJobs() {
   while (jobBusy < THUMB_JOBS && jobQ.length) {
     const j = jobQ.shift();
     jobBusy++;
-    Promise.resolve().then(j.fn).then(j.res, j.rej).finally(() => {
-      jobBusy--;
-      pumpJobs();
-    });
+    Promise.resolve().then(j.fn).then(j.res, j.rej).finally(() => { jobBusy--; pumpJobs(); });
   }
 }
 
@@ -534,9 +455,7 @@ async function bitmapThumb(f) {
   bmp.close?.();
   const blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', 0.84));
   if (!blob) throw new Error('encode failed');
-  return {
-    blob
-  };
+  return { blob };
 }
 
 /* Loads a video element for a file. `run` attaches the handlers; it must call ok or fail. */
@@ -550,8 +469,7 @@ function useVideo(f, ms, run) {
       URL.revokeObjectURL(url);
       v.removeAttribute('src');
       v.load();
-      if (ok) resolve(value);
-      else reject(value);
+      if (ok) resolve(value); else reject(value);
     };
     timer = setTimeout(() => finish(false, new Error('timeout')), ms);
     v.muted = true;
@@ -565,18 +483,12 @@ function useVideo(f, ms, run) {
 
 function videoFrame(f) {
   return useVideo(f, 8000, (v, ok, fail) => {
-    v.onloadeddata = () => {
-      v.currentTime = 0.1;
-    };
+    v.onloadeddata = () => { v.currentTime = 0.1; };
     v.onseeked = () => {
       const [w, h] = [v.videoWidth, v.videoHeight];
       if (!w || !h) return fail(new Error('no frame'));
       const [tw, th] = fitSize(w, h);
-      drawTo(v, tw, th).toBlob((blob) => (blob ? ok({
-        blob,
-        w,
-        h
-      }) : fail(new Error('encode'))), 'image/webp', 0.8);
+      drawTo(v, tw, th).toBlob((blob) => (blob ? ok({ blob, w, h }) : fail(new Error('encode'))), 'image/webp', 0.8);
     };
   });
 }
@@ -591,11 +503,7 @@ function groupByDay(list) {
   for (const it of list) {
     const k = it.ts ? ymd(it.ts) : 'none';
     if (!cur || cur.key !== k) {
-      cur = {
-        key: k,
-        label: k === 'none' ? 'No date' : fmtDayLong(k),
-        items: []
-      };
+      cur = { key: k, label: k === 'none' ? 'No date' : fmtDayLong(k), items: [] };
       out.push(cur);
     }
     cur.items.push(it);
@@ -610,31 +518,14 @@ function layoutBlocks(list, W) {
     const top = y;
     const lay = layoutGroup(g.items, W);
     const contentTop = top + DAY_H;
-    blocks.push({
-      kind: 'day',
-      y: top,
-      bottom: contentTop + lay.height,
-      label: g.label,
-      n: g.items.length
-    });
+    blocks.push({ kind: 'day', y: top, bottom: contentTop + lay.height, label: g.label, n: g.items.length });
     for (const b of lay.blocks) {
       const yy = contentTop + b.y;
-      blocks.push({
-        kind: 'block',
-        it: b.it,
-        x: b.x,
-        y: yy,
-        w: b.w,
-        imgH: b.imgH,
-        bottom: yy + b.imgH + CAP_H
-      });
+      blocks.push({ kind: 'block', it: b.it, x: b.x, y: yy, w: b.w, imgH: b.imgH, bottom: yy + b.imgH + capH() });
     }
     y = contentTop + lay.height + DAY_GAP;
   }
-  return {
-    blocks,
-    height: Math.max(0, y - DAY_GAP)
-  };
+  return { blocks, height: Math.max(0, y - DAY_GAP) };
 }
 
 function layoutGroup(list, W) {
@@ -644,105 +535,83 @@ function layoutGroup(list, W) {
 }
 
 function layoutColumns(list, W) {
-  const {
-    n,
-    w
-  } = colsFor(W);
+  const { n, w } = colsFor(W);
   const bottoms = new Array(n).fill(0);
   const blocks = [];
   for (const it of list) {
     let c = 0;
-    for (let k = 1; k < n; k++)
-      if (bottoms[k] < bottoms[c]) c = k;
+    for (let k = 1; k < n; k++) if (bottoms[k] < bottoms[c]) c = k;
     const imgH = w / it.ratio;
-    blocks.push({
-      it,
-      x: c * (w + GAP),
-      y: bottoms[c],
-      w,
-      imgH
-    });
-    bottoms[c] += imgH + CAP_H + GAP_ROW;
+    blocks.push({ it, x: c * (w + GAP), y: bottoms[c], w, imgH });
+    bottoms[c] += imgH + capH() + GAP_ROW;
   }
-  return {
-    blocks,
-    height: Math.max(0, Math.max(...bottoms) - GAP_ROW)
-  };
+  return { blocks, height: Math.max(0, Math.max(...bottoms) - GAP_ROW) };
 }
 
 function layoutGrid(list, W) {
-  const {
-    n,
-    w
-  } = colsFor(W);
-  const rowH = w + CAP_H + GAP_ROW;
-  const blocks = list.map((it, k) => ({
-    it,
-    x: (k % n) * (w + GAP),
-    y: Math.floor(k / n) * rowH,
-    w,
-    imgH: w
-  }));
+  const n = S.page.name === 'project' ? 5 : Math.max(1, Math.floor((W + GAP) / (S.size + GAP)));
+  const w = (W - GAP * (n - 1)) / n;
+  const rowH = w + capH() + GAP;
+  const blocks = list.map((it, k) => ({ it, x: (k % n) * (w + GAP), y: Math.floor(k / n) * rowH, w, imgH: w }));
   const rows = Math.ceil(list.length / n);
-  return {
-    blocks,
-    height: rows ? rows * rowH - GAP_ROW : 0
-  };
+  return { blocks, height: rows ? rows * rowH - GAP : 0 };
 }
 
 /* How many shared columns a block spans: wide photos span more. */
 function colsFor(W) {
   const n = Math.max(1, Math.floor((W + GAP) / (S.size + GAP)));
-  return {
-    n,
-    w: (W - GAP * (n - 1)) / n
-  };
+  return { n, w: (W - GAP * (n - 1)) / n };
 }
 
-function spanFor(ratio, n) {
-  const s = ratio >= 2.1 ? 3 : ratio >= 1.3 ? 2 : 1;
-  return Math.min(s, n);
-}
 
 /* Skyline packing on a shared column grid: each block goes to the spot where it
    sits highest, so edges line up like a grid but heights stay masonry-like. */
+/* Rows: justified rows. Every block in a row shares its height, so edges line up
+   like a grid, while each photo keeps its own proportion. */
 function layoutMixed(list, W) {
-  const n = Math.max(3, Math.min(10, Math.floor((W + GAP) / (S.size + GAP))));
-  const u = (W - GAP * (n - 1)) / n;
-  const tops = new Array(n).fill(0);
-  const blocks = [];
-  for (const it of list) {
-    const span = spanFor(it.ratio, n);
-    const w = span * u + GAP * (span - 1);
-    const imgH = w / it.ratio;
-    let best = 0,
-      bestY = Infinity;
-    for (let c = 0; c + span <= n; c++) {
-      let y = 0;
-      for (let k = c; k < c + span; k++) y = Math.max(y, tops[k]);
-      if (y < bestY - 0.5) {
-        bestY = y;
-        best = c;
+  const H = S.size;
+  const rows = [];
+  let i = 0;
+  while (i < list.length) {
+    let sum = 0, j = i;
+    while (j < list.length) {
+      sum += list[j].ratio;
+      if (sum * H + GAP * (j - i) >= W) break;
+      j++;
+    }
+    if (j >= list.length) {
+      rows.push({ items: list.slice(i), h: H });
+      break;
+    }
+    const hWith = (W - GAP * (j - i)) / sum;
+    if (j > i) {
+      const hWithout = (W - GAP * (j - i - 1)) / (sum - list[j].ratio);
+      if (Math.abs(hWithout - H) < Math.abs(hWith - H)) {
+        rows.push({ items: list.slice(i, j), h: hWithout });
+        i = j;
+        continue;
       }
     }
-    blocks.push({
-      it,
-      x: best * (u + GAP),
-      y: bestY,
-      w,
-      imgH
-    });
-    for (let k = best; k < best + span; k++) tops[k] = bestY + imgH + CAP_H + GAP_ROW;
+    rows.push({ items: list.slice(i, j + 1), h: hWith });
+    i = j + 1;
   }
-  return {
-    blocks,
-    height: Math.max(0, Math.max(...tops) - GAP_ROW)
-  };
+  const blocks = [];
+  let y = 0;
+  for (const r of rows) {
+    let x = 0;
+    for (const it of r.items) {
+      const w = it.ratio * r.h;
+      blocks.push({ it, x, y, w, imgH: r.h });
+      x += w + GAP;
+    }
+    y += r.h + capH() + GAP_ROW;
+  }
+  return { blocks, height: Math.max(0, y - GAP_ROW) };
 }
 
 function measureStickyBar() {
   const sb = $('#stickybar');
-  if (sb) document.documentElement.style.setProperty('--tb-h', `${sb.offsetHeight}px`);
+  if (sb) document.documentElement.style.setProperty('--tb-h', R(sb.offsetHeight));
 }
 
 function relayout() {
@@ -753,14 +622,13 @@ function relayout() {
   LAY.blocks = lay.blocks;
   LAY.bands = new Map();
   LAY.blocks.forEach((b, i) => {
-    const b0 = Math.floor(b.y / BAND),
-      b1 = Math.floor(b.bottom / BAND);
+    const b0 = Math.floor(b.y / BAND), b1 = Math.floor(b.bottom / BAND);
     for (let k = b0; k <= b1; k++) {
       if (!LAY.bands.has(k)) LAY.bands.set(k, []);
       LAY.bands.get(k).push(i);
     }
   });
-  wall.style.height = `${lay.height}px`;
+  wall.style.height = R(lay.height);
   for (const el of LAY.mounted.values()) el.remove();
   LAY.mounted.clear();
   update();
@@ -770,11 +638,9 @@ function update() {
   const wall = $('#wall');
   if (!wall || !LAY.blocks.length) return;
   const top = -wall.getBoundingClientRect().top;
-  const a = top - 1000,
-    b = top + window.innerHeight + 1200;
+  const a = top - 1000, b = top + window.innerHeight + 1200;
   const want = new Set();
-  const first = Math.max(0, Math.floor(a / BAND)),
-    last = Math.max(0, Math.floor(b / BAND));
+  const first = Math.max(0, Math.floor(a / BAND)), last = Math.max(0, Math.floor(b / BAND));
   for (let k = first; k <= last; k++) {
     for (const i of LAY.bands.get(k) || []) {
       const bl = LAY.blocks[i];
@@ -782,16 +648,11 @@ function update() {
     }
   }
   for (const [i, el] of LAY.mounted) {
-    if (!want.has(i)) {
-      el.remove();
-      LAY.mounted.delete(i);
-    }
+    if (!want.has(i)) { el.remove(); LAY.mounted.delete(i); }
   }
-  for (const i of want)
-    if (!LAY.mounted.has(i)) mount(i, wall);
+  for (const i of want) if (!LAY.mounted.has(i)) mount(i, wall);
   LAY.visible = new Set();
-  for (const i of want)
-    if (LAY.blocks[i].kind === 'block') LAY.visible.add(LAY.blocks[i].it.id);
+  for (const i of want) if (LAY.blocks[i].kind === 'block') LAY.visible.add(LAY.blocks[i].it.id);
 }
 
 function mount(i, wall) {
@@ -800,16 +661,16 @@ function mount(i, wall) {
   if (bl.kind === 'day') {
     el = document.createElement('div');
     el.className = 'dgroup';
-    el.style.top = `${bl.y}px`;
-    el.style.height = `${bl.bottom - bl.y}px`;
+    el.style.top = R(bl.y);
+    el.style.height = R(bl.bottom - bl.y);
     el.innerHTML = `<div class="datebar">${esc(bl.label)}<span class="n">${bl.n}</span></div>`;
   } else {
     el = document.createElement('figure');
     el.className = `block${S.sel.has(bl.it.id) ? ' is-sel' : ''}`;
     el.dataset.id = bl.it.id;
-    el.style.left = `${bl.x}px`;
-    el.style.top = `${bl.y}px`;
-    el.style.width = `${bl.w}px`;
+    el.style.left = R(bl.x);
+    el.style.top = R(bl.y);
+    el.style.width = R(bl.w);
     el.innerHTML = blockHTML(bl.it, bl.imgH);
   }
   wall.appendChild(el);
@@ -818,33 +679,26 @@ function mount(i, wall) {
 }
 
 function blockHTML(it, imgH) {
-  const id = esc(it.id),
-    title = esc(it.prompt || it.file),
-    sel = S.sel.has(it.id);
+  const id = esc(it.id), title = esc(it.prompt || it.file), sel = S.sel.has(it.id);
   const meta = [fmtDate(it.ts), it.model].filter(Boolean).join(' · ');
-  return `<div class="frame" style="height:${imgH.toFixed(1)}px">
+  const caption = capH() ? `<figcaption class="cap"><span class="t">${isFav(it) ? '★ ' : ''}${title}</span><span class="m">${esc(meta)}</span></figcaption>` : '';
+  return `<div class="frame" style="height:${R(imgH)}">
       <img alt="" decoding="async">
       <button class="open" type="button" data-open="${id}" aria-label="Open ${title}"></button>
       <button class="pick" type="button" data-pick="${id}" aria-pressed="${sel}" aria-label="Select ${title}">${icon('check')}</button>
       ${it.isVideo ? `<span class="badge">${icon('play')}</span>` : ''}
+      ${isFav(it) ? `<span class="fav" aria-label="Favourite">${icon('starOn')}</span>` : ''}
     </div>
-    <figcaption class="cap"><span class="t">${isFav(it) ? '★ ' : ''}${title}</span><span class="m">${esc(meta)}</span></figcaption>`;
+    ${caption}`;
 }
 
 async function showFrame(frame, it) {
   if (!frame) return;
   const img = frame.querySelector('img');
-  img.addEventListener('load', () => frame.classList.add('ready'), {
-    once: true
-  });
-  img.addEventListener('error', () => frame.classList.add('nofile'), {
-    once: true
-  });
+  img.addEventListener('load', () => frame.classList.add('ready'), { once: true });
+  img.addEventListener('error', () => frame.classList.add('nofile'), { once: true });
   const cached = thumbURL.get(it.key);
-  if (cached) {
-    img.src = cached;
-    return;
-  }
+  if (cached) { img.src = cached; return; }
   let u = await urlFor(it, true);
   if (!u && !it.isVideo) u = await originalURL(it);
   if (!frame.isConnected) return;
@@ -859,17 +713,17 @@ async function originalURL(it) {
   if (!f) return null;
   const u = URL.createObjectURL(f);
   originals.set(it.id, u);
+  if (originals.size > 60) {
+    const oldest = originals.keys().next().value;
+    if (oldest !== it.id) { URL.revokeObjectURL(originals.get(oldest)); originals.delete(oldest); }
+  }
   return u;
 }
 
 let scrollRaf = 0;
-
 function onScroll() {
   if (scrollRaf || !S.base) return;
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = 0;
-    update();
-  });
+  scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; update(); });
 }
 
 function progress(label, n, total) {
@@ -877,36 +731,18 @@ function progress(label, n, total) {
   p.hidden = false;
   p.innerHTML = `<div class="pl"><span>${esc(label)}</span>${total ? `<span>${n} / ${total}</span>` : ''}</div>${total ? `<div class="pb"><i style="width:${Math.round((100 * n) / total)}%"></i></div>` : ''}`;
 }
-const progressDone = () => {
-  $('#progress').hidden = true;
-};
+const progressDone = () => { $('#progress').hidden = true; };
 
 const hasPopover = 'popover' in HTMLElement.prototype;
-const showPop = (el) => {
-  if (hasPopover) {
-    try {
-      el.showPopover();
-    } catch {}
-  } else el.hidden = false;
-};
-const hidePop = (el) => {
-  if (hasPopover) {
-    try {
-      el.hidePopover();
-    } catch {}
-  } else el.hidden = true;
-};
+const showPop = (el) => { if (hasPopover) { try { el.showPopover(); } catch {} } else el.hidden = false; };
+const hidePop = (el) => { if (hasPopover) { try { el.hidePopover(); } catch {} } else el.hidden = true; };
 
 let toastT = 0;
-
 function toast(msg, action) {
   const t = $('#toast');
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ''}`;
   showPop(t);
-  if (action) t.querySelector('button').onclick = () => {
-    action.fn();
-    hidePop(t);
-  };
+  if (action) t.querySelector('button').onclick = () => { action.fn(); hidePop(t); };
   clearTimeout(toastT);
   toastT = setTimeout(() => hidePop(t), action ? 6000 : 2600);
 }
@@ -915,21 +751,9 @@ const fieldHTML = (f) => `<label class="field"><span>${esc(f.label)}</span>${f.t
   ? `<select name="${esc(f.name)}">${optsOf(f.options, f.value)}</select>`
   : `<input name="${esc(f.name)}" value="${esc(f.value || '')}" autocomplete="off">`}</label>`;
 
-function dialog({
-  title,
-  html = '',
-  fields = [],
-  actions
-}) {
+function dialog({ title, html = '', fields = [], actions }) {
   const d = $('#dialog');
-  actions = actions || [{
-    label: 'Cancel',
-    value: ''
-  }, {
-    label: 'OK',
-    value: 'ok',
-    solid: true
-  }];
+  actions = actions || [{ label: 'Cancel', value: '' }, { label: 'OK', value: 'ok', solid: true }];
   return new Promise((resolve) => {
     d.innerHTML = `<form method="dialog" class="dbody">
       <h2 id="dialog-title">${esc(title)}</h2>${html}
@@ -937,73 +761,32 @@ function dialog({
       <div class="dact">${actions.map((a) => `<button class="btn${a.solid ? ' solid' : a.danger ? ' danger' : ' quiet'}" value="${esc(a.value)}">${esc(a.label)}</button>`).join('')}</div>
     </form>`;
     const form = d.querySelector('form');
-    d.addEventListener('close', () => resolve({
-      action: d.returnValue,
-      data: Object.fromEntries(new FormData(form))
-    }), {
-      once: true
-    });
+    d.addEventListener('close', () => resolve({ action: d.returnValue, data: Object.fromEntries(new FormData(form)) }), { once: true });
     d.showModal();
     (form.querySelector('input,select') || form.querySelector('.solid'))?.focus();
   });
 }
 
 async function askText(title, label) {
-  const r = await dialog({
-    title,
-    fields: [{
-      name: 'v',
-      label,
-      value: ''
-    }],
-    actions: [{
-      label: 'Cancel',
-      value: ''
-    }, {
-      label: 'Save',
-      value: 'ok',
-      solid: true
-    }]
-  });
+  const r = await dialog({ title, fields: [{ name: 'v', label, value: '' }], actions: [{ label: 'Cancel', value: '' }, { label: 'Save', value: 'ok', solid: true }] });
   return r.action === 'ok' ? (r.data.v || '').trim() || null : null;
 }
 
 async function addToAlbum(ids) {
   const r = await dialog({
     title: 'Add to album',
-    fields: [{
-        name: 'album',
-        label: 'Album',
-        type: 'select',
-        options: [
-          ['', 'New album…'], ...S.albums.map((a) => [a.id, a.name])
-        ]
-      },
-      {
-        name: 'name',
-        label: 'New album name',
-        value: ''
-      },
+    fields: [
+      { name: 'album', label: 'Album', type: 'select', options: [['', 'New album…'], ...S.albums.map((a) => [a.id, a.name])] },
+      { name: 'name', label: 'New album name', value: '' },
     ],
-    actions: [{
-      label: 'Cancel',
-      value: ''
-    }, {
-      label: 'Add',
-      value: 'ok',
-      solid: true
-    }],
+    actions: [{ label: 'Cancel', value: '' }, { label: 'Add', value: 'ok', solid: true }],
   });
   if (r.action !== 'ok') return null;
   let album = S.albums.find((a) => a.id === r.data.album);
   if (!album) {
     const name = (r.data.name || '').trim();
     if (!name) return null;
-    album = {
-      id: uid(),
-      name,
-      ids: []
-    };
+    album = { id: uid(), name, ids: [] };
     S.albums.push(album);
   }
   album.ids = uniq([...album.ids, ...ids]);
@@ -1030,17 +813,12 @@ function openKeys() {
       <dt>/</dt><dd>Search</dd>
       <dt>← →</dt><dd>Previous and next block</dd>
       <dt>F</dt><dd>Favourite (viewer)</dd>
-      <dt>H</dt><dd>Hide (viewer)</dd>
       <dt>I</dt><dd>Details (viewer)</dd>
       <dt>Z</dt><dd>Actual size (viewer)</dd>
       <dt>Ctrl/⌘ A</dt><dd>Select all shown</dd>
       <dt>Esc</dt><dd>Clear selection</dd>
     </dl>`,
-    actions: [{
-      label: 'Done',
-      value: '',
-      solid: true
-    }],
+    actions: [{ label: 'Done', value: '', solid: true }],
   });
 }
 
@@ -1054,32 +832,14 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-async function forget() {
-  await Promise.all([DB.clear('meta'), DB.clear('thumbs'), DB.clear('handles')]);
-  for (const u of thumbURL.values()) URL.revokeObjectURL(u);
-  thumbURL.clear();
-  S.files.clear();
-  S.items = [];
-  S.byId = new Map();
-  S.root = null;
-  S.needsPerm = false;
-  S.sel.clear();
-  hayCache.clear();
-  render();
-  toast('Folder and previews forgotten. Notes, tags and albums stay.');
-}
 
 const THEMES = ['auto', 'light', 'dark'];
-
 function setTheme(t) {
   if (t === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
-  S.prefs = {
-    theme: t
-  };
+  S.prefs = { theme: t };
   DB.put('user', '__prefs', S.prefs);
 }
-
 function cycleTheme() {
   const cur = S.prefs.theme || 'auto';
   const next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
@@ -1091,54 +851,64 @@ function route() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [name, ...rest] = raw.split('/');
   let arg = rest.join('/');
-  try {
-    arg = decodeURIComponent(arg);
-  } catch {}
-  S.page = {
-    name: name || 'photos',
-    arg
-  };
+  try { arg = decodeURIComponent(arg); } catch {}
+  S.page = { name: name || 'albums', arg };
   S.sel.clear();
   window.scrollTo(0, 0);
   render();
 }
 
 function navFor(name) {
-  return ['album', 'takeout', 'smart'].includes(name) ? 'albums' : name;
+  if (name === 'album' || name === 'smart' || name === 'project') return 'albums';
+  return name;
+}
+
+/* Top-bar indicator: reading, connected, disconnected, or not connected. */
+function setStatus() {
+  const el = $('#status');
+  if (!el) return;
+  let kind = 'off', text = 'No folder open';
+  if (S.reading) { kind = 'busy'; text = 'Reading folder'; }
+  else if (S.root && S.needsPerm) { kind = 'warn'; text = 'Previewing saved library'; }
+  else if (S.root) { kind = 'on'; text = 'Folder open'; }
+  else if (S.items.length) { kind = 'warn'; text = 'Previewing saved library'; }
+  el.dataset.state = kind;
+  el.title = text;
+  el.innerHTML = `<i class="dot"></i><span class="status-text">${text}</span>`;
 }
 
 function render() {
+  setStatus();
   const v = $('#view');
   const name = S.page.name;
   $$('[data-nav]').forEach((a) => {
     if (a.dataset.nav === navFor(name)) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  if (!S.items.length && name !== 'albums') {
+  if (!S.items.length) {
     S.base = null;
     v.innerHTML = introHTML();
     return;
   }
-  if (name === 'albums') {
+  if (name === 'project') {
+    openProject();
+  } else if (name === 'albums') {
     S.base = null;
     v.innerHTML = albumsHTML();
+  } else if (name === 'album') {
+    openAlbum();
   } else if (name === 'smart') {
     const arg = S.page.arg;
     S.base = null;
-    if (!arg) v.innerHTML = smartPageHTML();
-    else if (arg === 'dups') v.innerHTML = dupsPageHTML();
+    if (!arg) { S.base = null; v.innerHTML = albumsHTML(); }
     else if (arg.startsWith('f:')) v.innerHTML = folderPageHTML(arg);
     else openSmart();
-  } else if (name === 'album') {
-    openAlbum();
-  } else if (name === 'takeout') {
-    gallery(S.page.arg, S.items.filter((i) => i.collection === S.page.arg), 'From Google Takeout');
   } else if (name === 'favs') {
     gallery('Favourites', S.items.filter(isFav), '');
   } else if (name === 'videos') {
     gallery('Videos', S.items.filter((i) => i.isVideo), '');
   } else {
-    gallery('Photos', S.items, '');
+    gallery('All photos', S.items, '');
   }
   $$('.cell[data-cell]').forEach(loadMosaicCell);
 }
@@ -1148,22 +918,14 @@ function introHTML() {
     <h1>Open your Google Flow Takeout.</h1>
     <p>Choose the folder that holds <span class="mono">Flow/media</span>, or the media folder itself. Everything stays in this browser. Nothing uploads.</p>
     <button class="btn solid" type="button" data-act="${S.root ? 'reconnect' : 'pick'}">${S.root ? 'Reconnect folder' : 'Choose folder'}</button>
-    <p class="small muted">Chrome and Edge remember the folder and can delete files. Firefox and Brave can only read.</p>
   </section>`;
 }
 
 function gallery(title, base, extra) {
   S.base = base;
   S.metaExtra = extra || '';
-  const reconnectBtn = S.needsPerm ? '<button type="button" class="btn" data-act="reconnect">Reconnect folder</button>' : '';
   const deleteBtn = S.page.name === 'album' ? `<button type="button" class="btn quiet" data-act="delete-album" data-id="${esc(S.page.arg)}">Delete album</button>` : '';
-  $('#view').innerHTML = `
-    ${channelHead(title, '', reconnectBtn + deleteBtn, 'meta')}
-    <div class="stickybar" id="stickybar">
-      <div class="toolbar" id="toolbar">${toolbarHTML(base)}</div>
-      <div class="selbar" id="selbar" hidden></div>
-    </div>
-    <div class="wall" id="wall"></div>`;
+  $('#view').innerHTML = `${channelHead(title, '', deleteBtn, 'meta')}${wallHTML(base)}`;
   refreshList();
 }
 
@@ -1178,22 +940,6 @@ function openAlbum() {
   gallery(album.name, S.items.filter((i) => ids.has(i.id)), 'Album');
 }
 
-function albumsHTML() {
-  const takeout = uniq(S.items.map((i) => i.collection).filter(Boolean)).sort()
-    .map((name) => ({
-      name,
-      items: S.items.filter((i) => i.collection === name)
-    }));
-  const albumTiles = S.albums.map((a) => tile(`#/album/${encodeURIComponent(a.id)}`,
-    a.ids.map((id) => S.byId.get(id)).filter(Boolean), a.name, `${a.ids.length} blocks`)).join('');
-  const meta = `${S.albums.length} albums${takeout.length ? ` · ${takeout.length} from Takeout` : ''}`;
-  const actions = '<a class="btn quiet" href="#/smart">Smart albums</a><button type="button" class="btn solid" data-act="new-album">New album</button>';
-  return `${channelHead('Albums', esc(meta), actions)}
-    <div class="page">
-      ${groupHTML('Albums', S.albums.length ? `<div class="tiles">${albumTiles}</div>` : '<p class="muted">No albums yet. Select blocks and choose Add to album.</p>')}
-      ${takeout.length ? groupHTML('From Google Takeout', `<div class="tiles">${takeout.map((c) => tile(`#/takeout/${encodeURIComponent(c.name)}`, c.items, c.name, `${c.items.length} blocks`)).join('')}</div>`) : ''}
-    </div>`;
-}
 
 function mosaicHTML(items) {
   const xs = items.slice(0, 4);
@@ -1214,17 +960,17 @@ async function loadMosaicCell(cell) {
 function toolbarHTML(base) {
   const vals = (k) => uniq(base.map((i) => i[k]).filter(Boolean)).sort();
   const sel = (name, label, first, pairs) => `<label class="select"><span class="sr-only">${label}</span><select data-f="${name}">${optsOf([['', first], ...pairs], S.f[name])}</select></label>`;
-  const pct = ((S.size - 120) / (420 - 120)) * 100;
+
   return `
-    <div class="seg" role="group" aria-label="Layout">${[['columns', 'Columns'], ['grid', 'Grid'], ['mixed', 'Mixed']].map(([v, l]) =>
+    <div class="seg" role="group" aria-label="Layout">${[['mixed', 'Rows'], ['columns', 'Masonry'], ['grid', 'Grid']].map(([v, l]) =>
       `<button type="button" data-layout="${v}" aria-pressed="${S.layout === v}">${l}</button>`).join('')}</div>
     <div class="seg" role="group" aria-label="Order">${[['newest', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) =>
       `<button type="button" data-sort="${v}" aria-pressed="${S.sort === v}">${l}</button>`).join('')}</div>
     ${sel('type', 'Type', 'All types', [['photo', 'Photos'], ['video', 'Videos']])}
     ${sel('model', 'Model', 'All models', vals('model').map((v) => [v, v]))}
     <button type="button" class="txt" id="datebtn" data-act="calendar">${esc(dateLabel())}</button>
-    <label class="range"><span>Size</span><input class="slider" type="range" min="120" max="420" step="10" value="${S.size}" data-k="size" aria-label="Block size" style="--p:${pct.toFixed(1)}%"></label>
-    <label class="toggle"><input type="checkbox" data-k="hidden"${S.showHidden ? ' checked' : ''}> Hidden</label>
+    <div class="seg" role="group" aria-label="Size">${ZOOM_LABELS.map((l, k) => `<button type="button" data-zoom="${k}" aria-pressed="${S.zoom === k}" aria-label="Size ${l}">${l}</button>`).join('')}</div>
+    ${S.layout === 'grid' ? `<div class="seg" role="group" aria-label="Grid frames">${[['fit', 'Fit'], ['crop', 'Crop']].map(([v, l]) => `<button type="button" data-fit="${v}" aria-pressed="${S.gridCrop === (v === 'crop')}">${l}</button>`).join('')}</div>` : ''}
     <span class="grow"></span>
     <button type="button" class="txt" data-act="select-all">Select all</button>`;
 }
@@ -1251,9 +997,10 @@ function refreshList() {
 
 function setLayout(v) {
   S.layout = v;
-  S.size = SIZE[v];
+  S.size = PRESETS[v][S.zoom];
   const tb = $('#toolbar');
   if (tb && S.base) tb.innerHTML = toolbarHTML(S.base);
+  $('#wall')?.classList.toggle('crop', v === 'grid' && S.gridCrop);
   relayout();
 }
 
@@ -1267,7 +1014,6 @@ function renderSelbar() {
         <button type="button" class="txt" data-bulk="fav">Favourite</button>
         <button type="button" class="txt" data-bulk="album">Add to album</button>
         <button type="button" class="txt" data-bulk="copy">Copy prompts</button>
-        <button type="button" class="txt" data-bulk="hide">Hide</button>
         <button type="button" class="txt danger" data-bulk="delete">Delete</button>
         <span class="grow"></span>
         <button type="button" class="txt" data-bulk="clear">Cancel</button>`;
@@ -1277,8 +1023,7 @@ function renderSelbar() {
 }
 
 function toggleSel(id, on = !S.sel.has(id)) {
-  if (on) S.sel.add(id);
-  else S.sel.delete(id);
+  if (on) S.sel.add(id); else S.sel.delete(id);
   const el = $(`.block[data-id="${CSS.escape(id)}"]`);
   if (el) {
     el.classList.toggle('is-sel', on);
@@ -1298,16 +1043,11 @@ function repaintSelection() {
 
 async function bulk(act) {
   const ids = [...S.sel];
-  if (act === 'clear') {
-    S.sel.clear();
-    return repaintSelection();
-  }
+  if (act === 'clear') { S.sel.clear(); return repaintSelection(); }
   if (!ids.length) return;
   if (act === 'fav') {
     const all = ids.every((id) => isFav(S.byId.get(id)));
-    ids.forEach((id) => setU(id, {
-      fav: !all
-    }));
+    ids.forEach((id) => setU(id, { fav: !all }));
     toast(all ? 'Removed from favourites' : 'Added to favourites');
     return render();
   }
@@ -1317,191 +1057,31 @@ async function bulk(act) {
   }
   if (act === 'copy') {
     const txt = ids.map((id) => S.byId.get(id).prompt).filter(Boolean).join('\n\n');
-    try {
-      await navigator.clipboard.writeText(txt);
-      toast('Prompts copied');
-    } catch {
-      toast('Clipboard blocked');
-    }
+    try { await navigator.clipboard.writeText(txt); toast('Prompts copied'); } catch { toast('Clipboard blocked'); }
     return;
-  }
-  if (act === 'hide') {
-    ids.forEach((id) => setU(id, {
-      hidden: true
-    }));
-    S.sel.clear();
-    toast(`Hid ${ids.length}`, {
-      label: 'Undo',
-      fn: () => {
-        ids.forEach((id) => setU(id, {
-          hidden: false
-        }));
-        render();
-      }
-    });
-    return render();
-  }
-  if (act === 'delete') {
-    if (await deleteItems(ids)) {
-      S.sel.clear();
-      render();
-    }
+  }  if (act === 'delete') {
+    if (await deleteItems(ids)) { S.sel.clear(); render(); }
   }
 }
 
 const curId = () => V.ids[V.i];
 
-function openViewer(id, ids) {
-  V.ids = ids && ids.includes(id) ? ids : [id];
-  V.i = V.ids.indexOf(id);
-  V.zoom = false;
-  const d = $('#viewer');
-  if (!d.open) {
-    d.innerHTML = `<div class="vwrap">
-        <div class="vstage">
-          <div class="vtop" id="vtop"></div>
-          <div class="vmedia" id="vmedia"></div>
-          <button type="button" class="icon-btn vnav prev" data-v="prev" aria-label="Previous">${icon('left')}</button>
-          <button type="button" class="icon-btn vnav next" data-v="next" aria-label="Next">${icon('right')}</button>
-        </div>
-        <aside class="vside" id="vside" aria-label="Details"></aside>
-      </div>`;
-    d.classList.toggle('side-open', window.matchMedia('(min-width: 761px)').matches);
-    d.showModal();
-  }
-  paintViewer();
-  loadViewerMedia();
-}
 
-function closeViewer() {
-  $('#viewer').close();
-}
+function closeViewer() { $('#viewer').close(); }
 
-function paintViewer() {
-  const it = S.byId.get(curId());
-  if (!it) return closeViewer();
-  const d = $('#viewer');
-  const fav = isFav(it),
-    hidden = !!U(it.id).hidden,
-    side = d.classList.contains('side-open');
-  const b = (v, label, ic, extra = '', pressed) => `<button type="button" class="icon-btn${extra}" data-v="${v}" title="${label}" aria-label="${label}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${icon(ic)}</button>`;
-  $('#vtop').innerHTML = [
-    b('close', 'Close', 'close'),
-    `<span class="vcount">${V.i + 1} of ${V.ids.length}</span>`,
-    b('fav', fav ? 'Remove from favourites' : 'Favourite', fav ? 'starOn' : 'star', fav ? ' on' : '', fav),
-    b('album', 'Add to album', 'album'),
-    b('zoom', V.zoom ? 'Fit to screen' : 'Actual size', V.zoom ? 'shrink' : 'expand', '', V.zoom),
-    b('info', 'Details', 'info', '', side),
-    b('copy', 'Copy image', 'copy'),
-    b('download', 'Download', 'download'),
-    b('hide', hidden ? 'Show again' : 'Hide', 'hide', hidden ? ' on' : '', hidden),
-    b('delete', 'Delete', 'trash', ' danger'),
-  ].join('');
-  $('.vnav.prev').disabled = V.i === 0;
-  $('.vnav.next').disabled = V.i >= V.ids.length - 1;
-  const peers = promptPeers(it);
-  V.side = {
-    same: peers.map((o) => o.id),
-    dup: []
-  };
-  $('#vside').innerHTML = sideHTML(it, peers);
-  $$('#vside [data-cell]').forEach(loadMosaicCell);
-  fillDuplicates(it);
-}
 
-function sideHTML(it, peers) {
-  const u = U(it.id);
-  const tags = u.tags || [];
-  const albums = S.albums.filter((a) => a.ids.includes(it.id));
-  const source = it.source ? it.source[0].toUpperCase() + it.source.slice(1) : '—';
-  return `
-    <h2>${it.prompt ? esc(it.prompt) : '<span class="muted">No prompt in the info file.</span>'}</h2>
-    <div class="vactions"><button type="button" class="btn quiet" data-v="copy-prompt"${it.prompt ? '' : ' disabled'}>Copy prompt</button></div>
-    <div class="vsec">
-      <dl class="kv">
-        <dt>Date</dt><dd>${esc(it.ts ? new Date(it.ts).toLocaleString() : 'No date')}</dd>
-        <dt>Source</dt><dd>${esc(source)}</dd>
-        <dt>Model</dt><dd>${esc(it.model || '—')}</dd>
-        <dt>Size</dt><dd>${it.width ? `${it.width} × ${it.height}` : '—'} · ${fmtBytes(it.size)}</dd>
-        <dt>Project</dt><dd>${esc(it.project || '—')}</dd>
-        <dt>File</dt><dd class="mono">${esc(it.file)}</dd>
-      </dl>
-    </div>
-    ${it.prompt ? `
-    <div class="vsec">
-      <h3>Duplicates</h3>
-      <div id="sidedup"><p class="muted small">Checking…</p></div>
-    </div>
-    <div class="vsec">
-      <h3>Same prompt · ${peers.length}</h3>
-      ${peers.length ? `<div class="strip">${peers.map((o) => miniHTML(o, 'same')).join('')}</div>` : '<p class="muted small">No other photos with this prompt.</p>'}
-    </div>` : ''}
-    <div class="vsec">
-      <h3>Tags</h3>
-      <div class="chips">
-        ${tags.map((t) => `<span class="chip">${esc(t)}<button type="button" data-untag="${esc(t)}" aria-label="Remove ${esc(t)}">×</button></span>`).join('')}
-        ${it.smart.map((t) => `<span class="chip auto" title="Colour from the prompt">${esc(t)}</span>`).join('')}
-      </div>
-      <form class="tagform" data-tagform><input name="tag" aria-label="Add a tag" placeholder="Add a tag" autocomplete="off"></form>
-    </div>
-    <div class="vsec">
-      <h3>Notes</h3>
-      <textarea class="vnote" rows="3" aria-label="Notes" data-notes>${esc(u.notes || '')}</textarea>
-    </div>
-    ${albums.length ? `<div class="vsec"><h3>Albums</h3><div class="chips">${albums.map((a) => `<span class="chip">${esc(a.name)}</span>`).join('')}</div></div>` : ''}`;
-}
 
-async function loadViewerMedia() {
-  const it = S.byId.get(curId());
-  if (!it) return;
-  const token = {};
-  V.token = token;
-  const m = $('#vmedia');
-  m.classList.toggle('zoomed', V.zoom);
-  m.innerHTML = '<p class="vmsg">Loading…</p>';
-  const f = await fileOf(it);
-  if (V.token !== token || !$('#viewer').open) return;
-  if (V.url) {
-    URL.revokeObjectURL(V.url);
-    V.url = null;
-  }
-  if (!f) {
-    m.innerHTML = '<p class="vmsg">The original file is not connected. Reconnect the folder to view it.</p>';
-    return;
-  }
-  V.url = URL.createObjectURL(f);
-  m.innerHTML = it.isVideo ?
-    `<video src="${V.url}" controls playsinline></video>` :
-    `<img src="${V.url}" alt="${esc(it.prompt || it.file)}">`;
-}
 
-function move(d) {
-  const i = Math.min(V.ids.length - 1, Math.max(0, V.i + d));
-  if (i === V.i) return;
-  V.i = i;
-  paintViewer();
-  loadViewerMedia();
-}
 
 async function viewerAct(a) {
-  const id = curId(),
-    it = S.byId.get(id);
+  const id = curId(), it = S.byId.get(id);
   if (!it) return;
   switch (a) {
-    case 'close':
-      return closeViewer();
-    case 'prev':
-      return move(-1);
-    case 'next':
-      return move(1);
-    case 'fav':
-      setU(id, {
-        fav: !isFav(it)
-      });
-      return paintViewer();
-    case 'album':
-      await addToAlbum([id]);
-      return paintViewer();
+    case 'close': return closeViewer();
+    case 'prev': return move(-1);
+    case 'next': return move(1);
+    case 'fav': setU(id, { fav: !isFav(it) }); return paintViewer();
+    case 'album': await addToAlbum([id]); return paintViewer();
     case 'zoom':
       V.zoom = !V.zoom;
       $('#vmedia').classList.toggle('zoomed', V.zoom);
@@ -1509,38 +1089,27 @@ async function viewerAct(a) {
     case 'info':
       $('#viewer').classList.toggle('side-open');
       return paintViewer();
-    case 'copy':
-      return copyImage(it);
+    case 'open-image': {
+      const w = window.open('', '_blank');
+      const u = await originalURL(it);
+      if (!u) { if (w) w.close(); return toast('Reconnect the folder to open the original'); }
+      if (w) w.location = u; else window.open(u, '_blank');
+      return;
+    }
+    case 'open-json': {
+      const info = S.infos[id];
+      if (!info) return toast('This photo has no info file');
+      window.open(URL.createObjectURL(new Blob([JSON.stringify(info, null, 2)], { type: 'application/json' })), '_blank');
+      return;
+    }
+    case 'copy': return copyImage(it);
     case 'copy-prompt':
-      try {
-        await navigator.clipboard.writeText(it.prompt);
-        toast('Prompt copied');
-      } catch {
-        toast('Clipboard blocked');
-      }
+      try { await navigator.clipboard.writeText(it.prompt); toast('Prompt copied'); } catch { toast('Clipboard blocked'); }
       return;
     case 'download': {
       const f = await fileOf(it);
       return f ? download(f, it.file) : toast('Reconnect the folder to download');
-    }
-    case 'hide': {
-      const h = !U(id).hidden;
-      setU(id, {
-        hidden: h
-      });
-      paintViewer();
-      if (h) toast('Hidden', {
-        label: 'Undo',
-        fn: () => {
-          setU(id, {
-            hidden: false
-          });
-          paintViewer();
-        }
-      });
-      return;
-    }
-    case 'delete': {
+    }    case 'delete': {
       if (!(await deleteItems([id]))) return;
       V.ids = V.ids.filter((x) => x !== id);
       if (!V.ids.length) return closeViewer();
@@ -1558,51 +1127,29 @@ async function copyImage(it) {
   try {
     const bmp = await createImageBitmap(f);
     const c = document.createElement('canvas');
-    c.width = bmp.width;
-    c.height = bmp.height;
+    c.width = bmp.width; c.height = bmp.height;
     c.getContext('2d').drawImage(bmp, 0, 0);
     bmp.close?.();
     const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
-    await navigator.clipboard.write([new ClipboardItem({
-      'image/png': blob
-    })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
     toast('Image copied');
-  } catch {
-    toast('The browser blocked copying the image');
-  }
+  } catch { toast('The browser blocked copying the image'); }
 }
 
 async function deleteItems(ids) {
   const r = await dialog({
     title: ids.length === 1 ? 'Delete this block?' : `Delete ${ids.length} blocks?`,
     html: '<p>This removes the file from disk. There is no trash for this.</p>',
-    actions: [{
-      label: 'Cancel',
-      value: ''
-    }, {
-      label: 'Delete',
-      value: 'ok',
-      danger: true
-    }],
+    actions: [{ label: 'Cancel', value: '' }, { label: 'Delete', value: 'ok', danger: true }],
   });
   if (r.action !== 'ok') return false;
   if (!S.root) {
-    ids.forEach((id) => setU(id, {
-      hidden: true
-    }));
-    toast('Read-only here. Hidden instead.');
+    toast('This browser cannot delete files from the folder.');
     return false;
   }
   let perm = 'denied';
-  try {
-    perm = await S.root.requestPermission({
-      mode: 'readwrite'
-    });
-  } catch {}
-  if (perm !== 'granted') {
-    toast('Write access was not granted');
-    return false;
-  }
+  try { perm = await S.root.requestPermission({ mode: 'readwrite' }); } catch {}
+  if (perm !== 'granted') { toast('Write access was not granted'); return false; }
 
   const gone = new Set();
   for (const id of ids) {
@@ -1617,15 +1164,10 @@ async function deleteItems(ids) {
   }
   S.items = S.items.filter((i) => !gone.has(i.id));
   gone.forEach((id) => {
-    S.byId.delete(id);
-    S.files.delete(id);
-    S.sel.delete(id);
-    S.user.delete(id);
-    DB.del('user', id);
+    S.byId.delete(id); S.files.delete(id); S.sel.delete(id);
+    S.user.delete(id); DB.del('user', id);
   });
-  S.albums.forEach((a) => {
-    a.ids = a.ids.filter((x) => !gone.has(x));
-  });
+  S.albums.forEach((a) => { a.ids = a.ids.filter((x) => !gone.has(x)); });
   await Promise.all([saveAlbums(), DB.put('meta', 'index', S.items)]);
   toast(`Deleted ${gone.size}`);
   return gone.size > 0;
@@ -1634,11 +1176,7 @@ async function deleteItems(ids) {
 async function newAlbum() {
   const name = await askText('New album', 'Album name');
   if (!name) return;
-  S.albums.push({
-    id: uid(),
-    name,
-    ids: []
-  });
+  S.albums.push({ id: uid(), name, ids: [] });
   await saveAlbums();
   render();
 }
@@ -1647,14 +1185,7 @@ async function deleteAlbum(id) {
   const r = await dialog({
     title: 'Delete this album?',
     html: '<p>The blocks stay in your library. Only the album goes.</p>',
-    actions: [{
-      label: 'Cancel',
-      value: ''
-    }, {
-      label: 'Delete',
-      value: 'ok',
-      danger: true
-    }],
+    actions: [{ label: 'Cancel', value: '' }, { label: 'Delete', value: 'ok', danger: true }],
   });
   if (r.action !== 'ok') return;
   S.albums = S.albums.filter((a) => a.id !== id);
@@ -1663,10 +1194,7 @@ async function deleteAlbum(id) {
 }
 
 function setSelectionFromEvent(e, id) {
-  if (S.sel.size || e.shiftKey || e.metaKey || e.ctrlKey) {
-    toggleSel(id);
-    return true;
-  }
+  if (S.sel.size || e.shiftKey || e.metaKey || e.ctrlKey) { toggleSel(id); return true; }
   return false;
 }
 
@@ -1678,13 +1206,22 @@ function onClick(e) {
     return runMenu(el.dataset.menu);
   }
   if ((el = t.closest('[data-jump]'))) return openViewer(el.dataset.jump, V.side[el.dataset.kind] || [el.dataset.jump]);
+  if ((el = t.closest('[data-strip]'))) {
+    V.i = V.ids.indexOf(el.dataset.strip);
+    paintViewer();
+    return loadViewerMedia();
+  }
+  if ((el = t.closest('[data-ptab]'))) {
+    S.f.type = el.dataset.ptab;
+    $$('[data-ptab]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+    return refreshList();
+  }
   if ((el = t.closest('#viewer [data-v]'))) return viewerAct(el.dataset.v);
-  if ((el = t.closest('[data-untag]'))) {
-    const id = curId();
-    setU(id, {
-      tags: (U(id).tags || []).filter((x) => x !== el.dataset.untag)
-    });
-    return paintViewer();
+  if ((el = t.closest('[data-expand]'))) {
+    const p = el.previousElementSibling;
+    p.classList.toggle('expanded');
+    el.textContent = p.classList.contains('expanded') ? 'Show less' : 'Show more';
+    return;
   }
   if ((el = t.closest('[data-bulk]'))) return bulk(el.dataset.bulk);
   if ((el = t.closest('[data-pick]'))) return toggleSel(el.dataset.pick);
@@ -1692,6 +1229,18 @@ function onClick(e) {
     const id = el.dataset.open;
     if (setSelectionFromEvent(e, id)) return;
     return openViewer(id, S.lastList);
+  }
+  if ((el = t.closest('[data-zoom]'))) {
+    S.zoom = Number(el.dataset.zoom);
+    S.size = PRESETS[S.layout][S.zoom];
+    $$('[data-zoom]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+    return relayout();
+  }
+  if ((el = t.closest('[data-fit]'))) {
+    S.gridCrop = el.dataset.fit === 'crop';
+    $$('[data-fit]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+    $('#wall')?.classList.toggle('crop', S.layout === 'grid' && S.gridCrop);
+    return;
   }
   if ((el = t.closest('[data-layout]'))) return setLayout(el.dataset.layout);
   if ((el = t.closest('[data-sort]'))) {
@@ -1709,35 +1258,9 @@ function onChange(e) {
     S.f[t.dataset.f] = t.value;
     return refreshList();
   }
-  if (t.dataset.k === 'size') {
-    S.size = +t.value;
-    return relayout();
-  }
-  if (t.dataset.k === 'hidden') {
-    S.showHidden = t.checked;
-    return refreshList();
-  }
 }
 
-function onInput(e) {
-  if (e.target.dataset.k === 'size') {
-    S.size = +e.target.value;
-    e.target.style.setProperty('--p', `${((S.size - 120) / 300 * 100).toFixed(1)}%`);
-    relayout();
-  }
-}
 
-function onSubmit(e) {
-  if (!e.target.matches('[data-tagform]')) return;
-  e.preventDefault();
-  const val = String(new FormData(e.target).get('tag') || '').trim().toLowerCase();
-  if (!val) return;
-  const id = curId();
-  setU(id, {
-    tags: uniq([...(U(id).tags || []), val])
-  });
-  paintViewer();
-}
 
 function onSearch(e) {
   S.q = e.target.value;
@@ -1749,25 +1272,15 @@ function onSearch(e) {
 }
 
 function onKey(e) {
-  if ($('#viewer').open || $('#dialog').open) return;
+  if ($('#dialog').open) return;
+  if ($('#viewer').open) return onViewerKey(e);
   if (e.target.closest && e.target.closest('input,textarea,select')) {
     if (e.key === 'Escape') e.target.blur();
     return;
   }
-  if (e.key === '/') {
-    e.preventDefault();
-    $('#q').focus();
-    return;
-  }
-  if (e.key === '?') {
-    openKeys();
-    return;
-  }
-  if (e.key === 'Escape' && S.sel.size) {
-    S.sel.clear();
-    repaintSelection();
-    return;
-  }
+  if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
+  if (e.key === '?') { openKeys(); return; }
+  if (e.key === 'Escape' && S.sel.size) { S.sel.clear(); repaintSelection(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && S.list.length) {
     e.preventDefault();
     S.list.forEach((i) => S.sel.add(i.id));
@@ -1775,53 +1288,25 @@ function onKey(e) {
   }
 }
 
-function onViewerKey(e) {
-  if (e.target.closest('input,textarea')) return;
-  const keys = {
-    ArrowRight: () => move(1),
-    ArrowLeft: () => move(-1),
-    f: () => viewerAct('fav'),
-    h: () => viewerAct('hide'),
-    i: () => viewerAct('info'),
-    z: () => viewerAct('zoom'),
-  };
-  const fn = keys[e.key];
-  if (fn) {
-    e.preventDefault();
-    fn();
-  }
-}
 
 function runAct(act, ds) {
   switch (act) {
-    case 'pick':
-      return pickFolder();
-    case 'reconnect':
-      return reconnect();
-    case 'theme':
-      return cycleTheme();
-    case 'menu':
-      return openMenu();
+    case 'pick': return pickFolder();
+    case 'reconnect': return reconnect();
+    case 'theme': return cycleTheme();
+    case 'menu': return openMenu();
     case 'select-all':
       if (!S.list.length) return;
       S.list.forEach((i) => S.sel.add(i.id));
       return repaintSelection();
     case 'reset':
-      S.f = {
-        ...FILTER0
-      };
+      S.f = { ...FILTER0 };
       S.q = '';
       $('#q').value = '';
-      S.showHidden = false;
       return render();
-    case 'new-album':
-      return newAlbum();
-    case 'delete-album':
-      return deleteAlbum(ds.id);
-    case 'find-dups':
-      return findDupesNow();
-    default:
-      return undefined;
+    case 'new-album': return newAlbum();
+    case 'delete-album': return deleteAlbum(ds.id);
+    default: return undefined;
   }
 }
 
@@ -1830,15 +1315,8 @@ async function runMenu(v) {
   if (v === 'forget') {
     const r = await dialog({
       title: 'Forget folder and previews?',
-      html: '<p>Removes the saved folder and cached previews. Notes, tags and albums stay.</p>',
-      actions: [{
-        label: 'Cancel',
-        value: ''
-      }, {
-        label: 'Forget',
-        value: 'ok',
-        danger: true
-      }],
+      html: '<p>Removes the saved folder and cached previews. Favourites and albums stay.</p>',
+      actions: [{ label: 'Cancel', value: '' }, { label: 'Forget', value: 'ok', danger: true }],
     });
     if (r.action === 'ok') forget();
   }
@@ -1847,68 +1325,40 @@ async function runMenu(v) {
 function bindEvents() {
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
-  document.addEventListener('input', onInput);
-  document.addEventListener('submit', onSubmit);
   document.addEventListener('keydown', onKey);
   $('#q').addEventListener('input', debounce(onSearch, 150));
   $('#fileFallback').addEventListener('change', onFallback);
   const vw = $('#viewer');
-  vw.addEventListener('keydown', onViewerKey);
-  vw.addEventListener('change', (e) => {
-    if (e.target.matches('[data-notes]')) setU(curId(), {
-      notes: e.target.value
-    });
-  });
   vw.addEventListener('close', () => {
-    if (V.url) {
-      URL.revokeObjectURL(V.url);
-      V.url = null;
-    }
+    if (V.url) { URL.revokeObjectURL(V.url); V.url = null; }
   });
   let touchX = null;
-  vw.addEventListener('touchstart', (e) => {
-    touchX = e.touches[0].clientX;
-  }, {
-    passive: true
-  });
+  vw.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
   vw.addEventListener('touchend', (e) => {
     if (touchX == null) return;
     const dx = e.changedTouches[0].clientX - touchX;
     touchX = null;
     if (Math.abs(dx) > 60) move(dx < 0 ? 1 : -1);
-  }, {
-    passive: true
-  });
+  }, { passive: true });
   window.addEventListener('hashchange', route);
-  window.addEventListener('scroll', onScroll, {
-    passive: true
-  });
-  window.addEventListener('resize', debounce(() => {
-    if (S.base) relayout();
-  }, 150));
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', debounce(() => { if (S.base) relayout(); }, 150));
 }
 
-const CAL = {
-  year: 0,
-  month: 0
-};
+const CAL = { year: 0, month: 0 };
 const pad2 = (n) => String(n).padStart(2, '0');
 
 function fmtPeriod(p) {
-  if (p.length === 10) return new Date(`${p}T12:00`).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  });
+  if (p.length === 10) return new Date(`${p}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   return `${monthName(p)} ${p.slice(0, 4)}`;
 }
 const dateLabel = () => (S.f.period ? fmtPeriod(S.f.period) : 'Any date');
-const fmtDayLong = (key) => new Date(`${key}T12:00`).toLocaleDateString(undefined, {
-  weekday: 'long',
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric'
-});
+const dayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const dayLabels = new Map();
+const fmtDayLong = (key) => {
+  if (!dayLabels.has(key)) dayLabels.set(key, dayLong.format(new Date(`${key}T12:00`)));
+  return dayLabels.get(key);
+};
 
 function openCalendar(anchor) {
   let pop = $('#calendar');
@@ -1927,8 +1377,8 @@ function openCalendar(anchor) {
   CAL.month = shown.getMonth();
   paintCalendar();
   const r = anchor.getBoundingClientRect();
-  pop.style.top = `${r.bottom + 8}px`;
-  pop.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - 300))}px`;
+  pop.style.top = R(r.bottom + 8);
+  pop.style.left = R(Math.max(12, Math.min(r.left, window.innerWidth - 300)));
   showPop(pop);
 }
 
@@ -1941,8 +1391,7 @@ function paintCalendar() {
   const pop = $('#calendar');
   if (!pop) return;
   const counts = new Map();
-  for (const it of S.items)
-    if (it.ts) counts.set(ymd(it.ts), (counts.get(ymd(it.ts)) || 0) + 1);
+  for (const it of S.items) if (it.ts) counts.set(ymd(it.ts), (counts.get(ymd(it.ts)) || 0) + 1);
   const days = new Date(CAL.year, CAL.month + 1, 0).getDate();
   const lead = (new Date(CAL.year, CAL.month, 1).getDay() + 6) % 7;
   const selKey = S.f.period.length === 10 ? S.f.period : '';
@@ -1953,10 +1402,7 @@ function paintCalendar() {
     const n = counts.get(key) || 0;
     cells.push(`<button type="button" class="cal-day${n ? ' has' : ''}${key === selKey ? ' sel' : ''}" data-day="${key}"${n ? '' : ' disabled'} aria-label="${esc(fmtDayLong(key))}, ${n} blocks">${d}</button>`);
   }
-  const title = new Date(CAL.year, CAL.month, 1).toLocaleDateString(undefined, {
-    month: 'long',
-    year: 'numeric'
-  });
+  const title = new Date(CAL.year, CAL.month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   pop.innerHTML = `
     <div class="cal-head">
       <button type="button" class="icon-btn" data-cal="-1" aria-label="Previous month">${icon('left')}</button>
@@ -1990,45 +1436,37 @@ const normPrompt = (p) => (p || '').trim().toLowerCase().replace(/\s+/g, ' ');
 function promptPeers(it) {
   const k = normPrompt(it.prompt);
   if (!k) return [];
-  return S.items.filter((o) => o.id !== it.id && normPrompt(o.prompt) === k && !U(o.id).hidden);
+  return (peerIndexFor().get(k) || []).filter((o) => o.id !== it.id);
 }
 
 /* Smart albums are rebuilt from the library on every visit and never saved. */
 
 async function probeVideos() {
-  for (const it of S.items) {
-    if (!it.isVideo || it.width) continue;
+  await mapLimit(S.items.filter((it) => it.isVideo && !it.width), 3, async (it) => {
     const f = await fileOf(it);
-    if (!f) continue;
+    if (!f) return;
     const d = await probeVideo(f).catch(() => null);
     if (d) learnSize(it, d.w, d.h);
-  }
+  });
 }
 
 function probeVideo(f) {
   return useVideo(f, 2500, (v, ok, fail) => {
     v.preload = 'metadata';
-    v.onloadedmetadata = () => (v.videoWidth ? ok({
-      w: v.videoWidth,
-      h: v.videoHeight
-    }) : fail(new Error('no size')));
+    v.onloadedmetadata = () => (v.videoWidth ? ok({ w: v.videoWidth, h: v.videoHeight }) : fail(new Error('no size')));
   });
 }
 
 let saveT = 0;
-
 function saveIndexSoon() {
   clearTimeout(saveT);
   saveT = setTimeout(() => DB.put('meta', 'index', S.items), 1500);
 }
 
 let relT = 0;
-
 function relayoutSoon() {
   clearTimeout(relT);
-  relT = setTimeout(() => {
-    if (S.base) relayout();
-  }, 500);
+  relT = setTimeout(() => { if (S.base) relayout(); }, 500);
 }
 
 /* A video's real size, learned from its thumbnail when the index had none. */
@@ -2041,7 +1479,7 @@ function learnSize(it, w, h) {
 }
 
 function promptGroups() {
-  const visible = S.items.filter((i) => !U(i.id).hidden);
+  const visible = S.items;
   const byPrompt = new Map();
   for (const it of visible) {
     const k = normPrompt(it.prompt);
@@ -2052,135 +1490,58 @@ function promptGroups() {
   return [...byPrompt]
     .filter(([, xs]) => xs.length > 1)
     .sort((a, b) => b[1].length - a[1].length)
-    .map(([k, xs]) => ({
-      key: `p:${k}`,
-      title: xs[0].prompt.trim().slice(0, 90),
-      items: xs
-    }));
+    .map(([k, xs]) => ({ key: `p:${k}`, title: xs[0].prompt.trim().slice(0, 90), items: xs }));
 }
 
-const FOLDERS = [{
-    key: 'f:2-4',
-    title: '2–4 blocks',
-    test: (n) => n >= 2 && n <= 4
-  },
-  {
-    key: 'f:5-9',
-    title: '5–9 blocks',
-    test: (n) => n >= 5 && n <= 9
-  },
-  {
-    key: 'f:10-19',
-    title: '10–19 blocks',
-    test: (n) => n >= 10 && n <= 19
-  },
-  {
-    key: 'f:20+',
-    title: '20 or more',
-    test: (n) => n >= 20
-  },
+const FOLDERS = [
+  { key: 'f:2-4', title: '2–4 blocks', test: (n) => n >= 2 && n <= 4 },
+  { key: 'f:5-9', title: '5–9 blocks', test: (n) => n >= 5 && n <= 9 },
+  { key: 'f:10-19', title: '10–19 blocks', test: (n) => n >= 10 && n <= 19 },
+  { key: 'f:20+', title: '20 or more', test: (n) => n >= 20 },
 ];
 
 function checkGroups() {
-  const visible = S.items.filter((i) => !U(i.id).hidden);
-  return [{
-      key: 'noinfo',
-      title: 'No info file',
-      items: visible.filter((i) => !i.hasInfo)
-    },
-    {
-      key: 'noprompt',
-      title: 'No prompt',
-      items: visible.filter((i) => !i.prompt)
-    },
-    {
-      key: 'nodims',
-      title: 'No dimensions',
-      items: visible.filter((i) => !i.width)
-    },
-    {
-      key: 'noproject',
-      title: 'No project',
-      items: visible.filter((i) => !i.project)
-    },
+  const visible = S.items;
+  return [
+    { key: 'noinfo', title: 'No info file', items: visible.filter((i) => !i.hasInfo) },
+    { key: 'noprompt', title: 'No prompt', items: visible.filter((i) => !i.prompt) },
+    { key: 'nodims', title: 'No dimensions', items: visible.filter((i) => !i.width) },
+    { key: 'noproject', title: 'No project', items: visible.filter((i) => !i.project) },
   ].filter((g) => g.items.length);
 }
 
 
-function smartPageHTML() {
+/* Smart albums sit on the Library page. They are built from the library and never saved. */
+function smartSectionsHTML() {
+  const plain = (groups) => groups.map((g) => tile(`#/smart/${g.key}`, g.items, g.title, `${g.items.length} blocks`)).join('');
   const checks = checkGroups();
   const sources = sourceGroups();
   const prompts = promptGroups();
   const folders = FOLDERS.map((f) => {
     const inside = prompts.filter((p) => f.test(p.items.length));
-    return {
-      ...f,
-      prompts: inside,
-      blocks: inside.reduce((n, p) => n + p.items.length, 0)
-    };
+    return { ...f, prompts: inside, blocks: inside.reduce((n, p) => n + p.items.length, 0) };
   }).filter((f) => f.prompts.length);
-  const dupes = S.dupGroups;
-  const dupesBody = dupes === null ?
-    '<p class="muted small">Duplicates are checked on demand, by comparing the photos themselves.</p><div class="page-actions"><button type="button" class="btn solid" data-act="find-dups">Find duplicates</button></div>' :
-    dupes.length ?
-    `<div class="tiles">${dupes.map((g, i) => stackTile(`#/smart/g:${i}`, g.ids.map((id) => S.byId.get(id)).filter(Boolean),
-          g.kind === 'exact' ? 'Exact copies' : 'Looks the same',
-          `${g.ids.length} blocks · ${g.kind === 'exact' ? 'identical files' : 'visually the same'}`)).join('')}</div>` :
-    '<p class="muted">No duplicates found.</p>';
-  const plain = (groups) => groups.map((g) => stackTile(`#/smart/${g.key}`, g.items, g.title, `${g.items.length} blocks`)).join('');
-  return `${channelHead('Smart albums', 'Built from your library. Nothing is saved.', '<a class="btn quiet" href="#/albums">Back to albums</a>')}
-    <div class="page">
-      ${groupHTML('Checks', checks.length ? `<div class="tiles">${plain(checks)}</div>` : '<p class="muted">Nothing to check. Every block has its info.</p>')}
-      ${groupHTML('Duplicates', dupesBody)}
-      ${groupHTML('Sources', sources.length ? `<div class="tiles">${plain(sources)}</div>` : '<p class="muted">No uploaded blocks.</p>')}
-      ${groupHTML('Repeated prompts', folders.length
-        ? `<div class="tiles">${folders.map((f) => stackTile(`#/smart/${f.key}`, f.prompts.flatMap((p) => p.items), f.title, `${f.prompts.length} prompts · ${f.blocks} blocks`)).join('')}</div>`
-        : '<p class="muted">No prompt is used more than once.</p>')}
-    </div>`;
+  return [
+    groupHTML('Checks', checks.length ? `<div class="tiles">${plain(checks)}</div>` : '<p class="muted">Nothing to check. Every block has its info.</p>'),
+    groupHTML('Sources', sources.length ? `<div class="tiles">${plain(sources)}</div>` : '<p class="muted">No uploaded blocks.</p>'),
+    groupHTML('Repeated prompts', folders.length
+      ? `<div class="tiles">${folders.map((f) => stackTile(`#/smart/${f.key}`, f.prompts.flatMap((p) => p.items), f.title, `${f.prompts.length} prompts · ${f.blocks} blocks`)).join('')}</div>`
+      : '<p class="muted">No prompt is used more than once.</p>'),
+  ].join('');
 }
 
 function folderPageHTML(key) {
   const f = FOLDERS.find((x) => x.key === key);
-  if (!f) return smartPageHTML();
+  if (!f) return albumsHTML();
   const prompts = promptGroups().filter((p) => f.test(p.items.length));
   const meta = `${prompts.length} prompts, each used by ${f.title.replace(' blocks', '')} blocks`;
-  return `${channelHead(f.title, esc(meta), '<a class="btn quiet" href="#/smart">Back to smart albums</a>')}
+  return `${channelHead(f.title, esc(meta), '<a class="btn quiet" href="#/albums">Back to library</a>')}
     <div class="page"><div class="tiles">${prompts.map((p) => stackTile(`#/smart/${encodeURIComponent(p.key)}`, p.items, p.title, `${p.items.length} blocks`)).join('')}</div></div>`;
 }
 
-function dupsPageHTML() {
-  return `
-    <header class="channel">
-      <div class="channel-head">
-        <div>
-          <h1 class="channel-title">Duplicates</h1>
-          <p class="channel-meta">Groups of blocks with the same prompt and size whose files are identical or look the same.</p>
-        </div>
-        <div class="channel-actions"><a class="btn quiet" href="#/smart">Back to smart albums</a></div>
-      </div>
-    </header>
-    <div class="page">
-      ${S.dupGroups && S.dupGroups.length
-        ? `<div class="tiles">${S.dupGroups.map((g, i) => stackTile(`#/smart/g:${i}`, g.ids.map((id) => S.byId.get(id)).filter(Boolean),
-            g.kind === 'exact' ? 'Exact copies' : 'Looks the same', `${g.ids.length} blocks`)).join('')}</div>`
-        : '<p class="muted">No duplicates found.</p>'}
-    </div>`;
-}
 
 function openSmart() {
-  const arg = S.page.arg;
-  if (arg.startsWith('g:')) {
-    const g = S.dupGroups && S.dupGroups[Number(arg.slice(2))];
-    if (!g) {
-      toast('Run the duplicate check again.');
-      location.hash = '#/smart';
-      return;
-    }
-    const items = g.ids.map((id) => S.byId.get(id)).filter(Boolean);
-    return gallery(g.kind === 'exact' ? 'Exact copies' : 'Looks the same', items,
-      `${items.length} blocks · same prompt and size`);
-  }
-  const group = [...promptGroups(), ...checkGroups(), ...sourceGroups()].find((x) => x.key === arg);
+  const group = [...promptGroups(), ...checkGroups(), ...sourceGroups()].find((x) => x.key === S.page.arg);
   if (!group) {
     toast('That smart album has no blocks now.');
     location.hash = '#/smart';
@@ -2191,164 +1552,23 @@ function openSmart() {
 
 
 
-async function metaOnce(key, compute) {
-  const hit = await DB.get('meta', key);
-  if (hit) return hit;
-  const value = await compute();
-  if (value) DB.put('meta', key, value);
-  return value;
-}
 
-const hexOf = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-const sha256Of = (it) => metaOnce(`h:${it.key}`, async () => {
-  const f = await fileOf(it);
-  if (!f || !globalThis.crypto?.subtle) return null;
-  return hexOf(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()));
-});
 
-const dhashOf = (it) => metaOnce(`d:${it.key}`, async () => {
-  const u = await urlFor(it, false);
-  if (!u) return null;
-  const img = new Image();
-  img.src = u;
-  try {
-    await img.decode();
-  } catch {
-    return null;
-  }
-  const g = drawTo(img, 9, 8).getContext('2d');
-  const px = g.getImageData(0, 0, 9, 8).data;
-  const lum = (x, y) => {
-    const i = (y * 9 + x) * 4;
-    return px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11;
-  };
-  let bits = '';
-  for (let y = 0; y < 8; y++)
-    for (let x = 0; x < 8; x++) bits += lum(x, y) > lum(x + 1, y) ? '1' : '0';
-  return BigInt(`0b${bits}`).toString(16).padStart(16, '0');
-});
 
-function hamming(a, b) {
-  let x = BigInt(`0x${a}`) ^ BigInt(`0x${b}`),
-    n = 0;
-  while (x) {
-    n += Number(x & 1n);
-    x >>= 1n;
-  }
-  return n;
-}
 
 /* 'exact' when the files are identical, 'similar' when the pictures look the same, else null. */
-async function relation(a, b) {
-  const sa = await sha256Of(a),
-    sb = await sha256Of(b);
-  if (sa && sb && sa === sb) return 'exact';
-  if (a.isVideo || b.isVideo) return null;
-  const da = await dhashOf(a),
-    db = await dhashOf(b);
-  if (da && db && hamming(da, db) <= 4) return 'similar';
-  return null;
-}
 
 /* Candidates share the prompt and the pixel size. Anything else is not a duplicate. */
-const sameShape = (a, b) => a.id !== b.id && normPrompt(a.prompt) && normPrompt(a.prompt) === normPrompt(b.prompt) && a.width && a.width === b.width && a.height === b.height;
 
-async function dupsFor(it) {
-  const out = [];
-  for (const o of S.items.filter((x) => !U(x.id).hidden && sameShape(it, x)).slice(0, 30)) {
-    const r = await relation(it, o);
-    if (r) out.push({
-      item: o,
-      kind: r
-    });
-  }
-  return out;
-}
 
-async function findDupGroups(onProgress) {
-  const buckets = new Map();
-  for (const it of S.items) {
-    if (!it.prompt || !it.width || U(it.id).hidden) continue;
-    const k = `${normPrompt(it.prompt)}|${it.width}x${it.height}`;
-    if (!buckets.has(k)) buckets.set(k, []);
-    buckets.get(k).push(it);
-  }
-  const groups = [];
-  let done = 0;
-  const todo = [...buckets.values()].filter((xs) => xs.length > 1);
-  for (const xs of todo) {
-    const parent = xs.map((_, i) => i);
-    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-    const kinds = new Map();
-    for (let i = 0; i < xs.length; i++) {
-      for (let j = i + 1; j < xs.length; j++) {
-        const r = await relation(xs[i], xs[j]);
-        if (r) {
-          parent[find(i)] = find(j);
-          kinds.set(`${i}-${j}`, r);
-        }
-      }
-    }
-    const clusters = new Map();
-    xs.forEach((it, i) => {
-      const r = find(i);
-      if (!clusters.has(r)) clusters.set(r, []);
-      clusters.get(r).push(i);
-    });
-    for (const members of clusters.values()) {
-      if (members.length < 2) continue;
-      const links = [];
-      for (const a of members)
-        for (const b of members)
-          if (a < b && kinds.has(`${a}-${b}`)) links.push(kinds.get(`${a}-${b}`));
-      const kind = links.every((k) => k === 'exact') ? 'exact' : 'similar';
-      groups.push({
-        kind,
-        ids: members.map((i) => xs[i].id)
-      });
-    }
-    done++;
-    onProgress?.(done, todo.length);
-  }
-  return groups.sort((a, b) => b.ids.length - a.ids.length);
-}
 
-async function findDupesNow() {
-  S.dupGroups = [];
-  const groups = await findDupGroups((n, total) => progress('Checking duplicates', n, total));
-  progressDone();
-  S.dupGroups = groups;
-  render();
-  toast(groups.length ? `${groups.length} duplicate groups found` : 'No duplicates found');
-}
 
-async function fillDuplicates(it) {
-  const box = $('#sidedup');
-  if (!box) return;
-  const list = await dupsFor(it);
-  if (curId() !== it.id || !$('#sidedup')) return;
-  V.side.dup = list.map((r) => r.item.id);
-  const label = (k) => (k === 'exact' ? 'Identical file' : 'Looks the same');
-  box.innerHTML = list.length ?
-    `<div class="strip">${list.map((r) => `<div class="dupcell">${miniHTML(r.item, 'dup', label(r.kind))}<span class="small muted">${label(r.kind)}</span></div>`).join('')}</div>` :
-    '<p class="muted small">None. Duplicates share the prompt and the pixel size, and their files or pictures match.</p>';
-  $$('#sidedup [data-cell]').forEach(loadMosaicCell);
-}
 
-const miniHTML = (o, kind, title = '') => {
-  const h = 96;
-  const w = Math.round(Math.min(160, Math.max(56, h * o.ratio)));
-  return `<button type="button" class="cell mini" data-cell="${esc(o.id)}" data-jump="${esc(o.id)}" data-kind="${kind}" style="width:${w}px;height:${h}px" aria-label="Open ${esc(o.file)}${title ? `, ${esc(title)}` : ''}" title="${esc(title || o.file)}"><img alt=""></button>`;
-};
 
 function sourceGroups() {
-  const visible = S.items.filter((i) => !U(i.id).hidden);
-  return [{
-      key: 'uploaded',
-      title: 'Uploaded',
-      items: visible.filter((i) => i.source === 'uploaded')
-    }]
+  const visible = S.items;
+  return [{ key: 'uploaded', title: 'Uploaded', items: visible.filter((i) => i.source === 'uploaded') }]
     .filter((g) => g.items.length);
 }
 
@@ -2368,24 +1588,395 @@ const groupHTML = (title, body) => `<section class="group"><h2 class="group-titl
 const tileLink = (href, inner, title, meta) => `<a class="tile" href="${href}">${inner}<span class="tile-name">${esc(title)}</span><span class="tile-meta">${esc(meta)}</span></a>`;
 const tile = (href, items, title, meta) => tileLink(href, mosaicHTML(items), title, meta);
 
+/* Cards keep their own proportion. The box is sized from the tallest card, so
+   the title below never sits under a card. */
 function stackTile(href, items, title, meta) {
-  const layers = [0, 1, 2].map((k) => {
+  const ratios = [0, 1, 2].map((k) => (items[k] ? items[k].ratio : 4 / 3));
+  const minR = Math.min(...ratios);
+  const layers = ratios.map((r, k) => {
     const it = items[k];
     const cell = it ? `<div class="cell" data-cell="${esc(it.id)}"><img alt=""></div>` : '<div class="cell"></div>';
-    return `<div class="layer l${k}">${cell}</div>`;
+    return `<div class="layer l${k}" style="--r:${r.toFixed(4)}">${cell}</div>`;
   }).join('');
-  return tileLink(href, `<div class="stack">${layers}</div>`, title, meta);
+  return tileLink(href, `<div class="stack" style="--ar:${minR.toFixed(4)}">${layers}</div>`, title, meta);
 }
 
-async function boot() {
-  $$('[data-icon]').forEach((el) => {
-    el.innerHTML = icon(el.dataset.icon);
+function descendantIds(id, seen = new Set()) {
+  if (seen.has(id)) return [];
+  seen.add(id);
+  const kids = S.takeout.collections.filter((c) => c.parentId === id);
+  return [id, ...kids.flatMap((c) => descendantIds(c.id, seen))];
+}
+
+
+
+
+
+
+
+
+
+function wallHTML(base) {
+  return `<div class="stickybar" id="stickybar">
+      <div class="toolbar" id="toolbar">${toolbarHTML(base)}</div>
+      <div class="selbar" id="selbar" hidden></div>
+    </div>
+    <div class="wall${S.layout === 'grid' && S.gridCrop ? ' crop' : ''}" id="wall"></div>`;
+}
+
+
+function viewerShell() {
+  return `<div class="vwrap">
+    <div class="vstage">
+      <div class="vtop" id="vtop"></div>
+      <div class="vmedia" id="vmedia"></div>
+      <div class="vstrip" id="vstrip" aria-label="Filmstrip"></div>
+      <button type="button" class="icon-btn vnav prev" data-v="prev" aria-label="Previous">${icon('left')}</button>
+      <button type="button" class="icon-btn vnav next" data-v="next" aria-label="Next">${icon('right')}</button>
+    </div>
+    <aside class="vside" id="vside" aria-label="Details"></aside>
+  </div>`;
+}
+
+
+
+
+function projectTilesHTML() {
+  const cards = [...S.takeout.projects]
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+    .map((p) => ({ p, items: S.items.filter((i) => i.projectId === p.id) }))
+    .filter((x) => x.items.length)
+    .map(({ p, items }) => tile(`#/project/${encodeURIComponent(p.id)}`, items, p.name,
+      `${items.length} blocks${p.ts ? ` · ${fmtDate(p.ts)}` : ''}`));
+  const orphans = S.items.filter((i) => !i.projectId);
+  if (orphans.length) cards.push(tile('#/photos', orphans, 'Not in a project', `${orphans.length} blocks`));
+  return cards.join('');
+}
+
+function albumsHTML() {
+  const albums = S.albums.map((a) => tile(`#/album/${encodeURIComponent(a.id)}`,
+    a.ids.map((id) => S.byId.get(id)).filter(Boolean), a.name, `${a.ids.length} blocks`)).join('');
+  const favs = S.items.filter(isFav);
+  const videos = S.items.filter((i) => i.isVideo);
+  const shortcuts = [
+    favs.length ? tile('#/favs', favs, 'Favourites', `${favs.length} blocks`) : '',
+    videos.length ? tile('#/videos', videos, 'Videos', `${videos.length} blocks`) : '',
+    albums,
+  ].join('');
+  const projects = projectTilesHTML();
+  const refresh = S.needsPerm
+    ? '<button type="button" class="btn" data-act="reconnect">Reconnect folder</button>'
+    : S.root ? '<button type="button" class="btn quiet" data-act="reconnect">Refresh</button>' : '';
+  return `${channelHead('Library', `${S.albums.length} albums · ${S.takeout.projects.length} projects`,
+    `${refresh}<button type="button" class="btn solid" data-act="new-album">New album</button>`)}
+    <div class="page">
+      ${groupHTML('Shortcuts', shortcuts ? `<div class="tiles">${shortcuts}</div>` : '<p class="muted">No albums yet. Select blocks and choose Add to album.</p>')}
+      ${projects ? groupHTML('Projects', `<div class="tiles tiles-6">${projects}</div>`) : ''}
+      ${smartSectionsHTML()}
+    </div>`;
+}
+
+/* Collections nest: a parent holds its children, each level indented. */
+function collectionTreeHTML(p, items) {
+  const pid = encodeURIComponent(p.id);
+  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
+  const roots = cols.filter((c) => !c.parentId || !cols.some((x) => x.id === c.parentId));
+  const groups = roots.map((c) => {
+    const ids = new Set(descendantIds(c.id));
+    return { c, its: items.filter((i) => ids.has(i.collectionId)), kids: cols.filter((k) => k.parentId === c.id).length };
   });
+  const tiles = groups.map(({ c, its, kids }) => tile(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, its, c.name || 'Untitled',
+    `${its.length} blocks${kids ? ` · ${kids} sub-collections` : ''}`)).join('');
+  return roots.length ? groupHTML('Collections', `<div class="rail">${tiles}</div>`) : '';
+}
+
+function characterTilesHTML(p, items) {
+  const pid = encodeURIComponent(p.id);
+  const chars = S.takeout.characters.filter((c) => c.projectId === p.id);
+  return chars.length ? groupHTML('Characters', `<div class="tiles">${chars.map((c) => tile(
+    `#/project/${pid}/char/${encodeURIComponent(c.id)}`, items, c.name || 'Untitled character', `${items.length} blocks in project`)).join('')}</div>`) : '';
+}
+
+function overviewHTML(p, items) {
+  const html = collectionTreeHTML(p, items) + characterTilesHTML(p, items);
+  return html ? `<div class="page overview">${html}</div>` : '';
+}
+
+function projectNavHTML(p, kind, sid, items) {
+  const pid = encodeURIComponent(p.id);
+  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
+  const inProject = new Set(items.map((i) => i.id));
+  const count = (cid) => {
+    const ids = new Set(descendantIds(cid));
+    return S.items.filter((i) => inProject.has(i.id) && ids.has(i.collectionId)).length;
+  };
+  const link = (href, label, n, on) => `<a href="${href}"${on ? ' aria-current="page"' : ''}><span>${esc(label)}</span><span class="pn-n">${n}</span></a>`;
+  const tree = (parent, depth) => cols
+    .filter((c) => c.parentId === parent || (!parent && !cols.some((x) => x.id === c.parentId)))
+    .map((c) => `<li style="padding-left:${depth * 0.75}rem">${link(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, c.name || 'Untitled', count(c.id), kind === 'col' && sid === c.id)}</li>`
+      + (depth < 6 ? tree(c.id, depth + 1) : ''))
+    .join('');
+  const chars = S.takeout.characters
+    .filter((c) => c.projectId === p.id)
+    .map((c) => `<li>${link(`#/project/${pid}/char/${encodeURIComponent(c.id)}`, c.name || 'Untitled character', items.length, kind === 'char' && sid === c.id)}</li>`)
+    .join('');
+  const stacks = S.takeout.stacks
+    .map((st, i) => ({ st, i }))
+    .filter(({ st }) => st.projectId === p.id)
+    .map(({ st, i }) => `<li>${link(`#/project/${pid}/edit/${i}`, st.name || (st.ts ? `Edit · ${fmtDate(st.ts)}` : 'Edit stack'), st.mediaIds.length, kind === 'edit' && sid === String(i))}</li>`)
+    .join('');
+  return `<h2 class="pnav-h">Project</h2>
+    <ul>${link(`#/project/${pid}`, 'All blocks', items.length, !kind)}</ul>
+    ${tree('', 0) ? `<h2 class="pnav-h">Collections</h2><ul>${tree('', 0)}</ul>` : ''}
+    ${chars ? `<h2 class="pnav-h">Characters</h2><ul>${chars}</ul>` : ''}
+    ${stacks ? `<h2 class="pnav-h">Edits</h2><ul>${stacks}</ul>` : ''}`;
+}
+
+function openProject() {
+  const [pid, kind = '', sid = ''] = S.page.arg.split('/');
+  const p = S.takeout.projects.find((x) => x.id === pid);
+  if (!p) {
+    toast('That project is not in this library.');
+    location.hash = '#/albums';
+    return;
+  }
+  const inProject = S.items.filter((i) => i.projectId === p.id);
+  let base = inProject, crumb = '', meta = '';
+  if (kind === 'col') {
+    const c = S.takeout.collections.find((x) => x.id === sid);
+    const ids = new Set(descendantIds(sid));
+    base = inProject.filter((i) => ids.has(i.collectionId));
+    crumb = c ? (c.name || 'Untitled') : '';
+    const subs = S.takeout.collections.filter((x) => x.parentId === sid).length;
+    meta = subs ? `Collection · ${subs} sub-collections` : 'Collection';
+  } else if (kind === 'char') {
+    const ch = S.takeout.characters.find((x) => x.id === sid);
+    crumb = ch ? (ch.name || 'Untitled character') : '';
+    meta = 'The export does not link blocks to characters, so this shows the whole project';
+  } else if (kind === 'edit') {
+    const st = S.takeout.stacks[Number(sid)];
+    base = st ? st.mediaIds.map((id) => S.byId.get(id)).filter(Boolean) : [];
+    crumb = st ? (st.name || 'Edit stack') : '';
+    meta = 'Edit stack';
+  }
+  const tabs = [['', 'All'], ['photo', 'Images'], ['video', 'Videos']]
+    .map(([v, l]) => `<button type="button" data-ptab="${v}" aria-pressed="${S.f.type === v}">${l}</button>`).join('');
+  S.base = base;
+  S.metaExtra = meta;
+  $('#view').innerHTML = `
+    <div class="proj">
+      <aside class="pnav" aria-label="Project">${projectNavHTML(p, kind, sid, inProject)}</aside>
+      <div class="pmain">
+        <header class="channel">
+          <nav class="crumbs" aria-label="Breadcrumb">
+            <a href="#/albums">Library</a><span>/</span><a href="#/project/${encodeURIComponent(p.id)}">${esc(p.name)}</a>
+            ${kind === 'col' ? collectionTrail(p, sid) : crumb ? `<span>/</span><span>${esc(crumb)}</span>` : ''}
+          </nav>
+          <div class="channel-head">
+            <div>
+              <h1 class="channel-title">${esc(crumb || p.name)}</h1>
+              <p class="channel-meta" id="meta"></p>
+            </div>
+            <div class="channel-actions"><div class="seg" role="group" aria-label="Media">${tabs}</div></div>
+          </div>
+        </header>
+        ${kind === 'col' ? subCollectionsHTML(p, sid, inProject) : kind ? '' : overviewHTML(p, inProject)}
+        ${wallHTML(base)}
+      </div>
+    </div>`;
+  refreshList();
+}
+
+function paintViewer() {
+  const it = S.byId.get(curId());
+  if (!it) return closeViewer();
+  const d = $('#viewer');
+  const fav = isFav(it), side = d.classList.contains('side-open');
+  const b = (v, label, ic, extra = '', pressed) => `<button type="button" class="icon-btn${extra}" data-v="${v}" title="${label}" aria-label="${label}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${icon(ic)}</button>`;
+  const project = S.takeout.projects.find((p) => p.id === it.projectId);
+  $('#vtop').innerHTML = [
+    b('close', 'Close', 'close'),
+    `<span class="vcount">${project ? `<span class="muted">${esc(project.name)}</span> · ` : ''}${V.i + 1} of ${V.ids.length}</span>`,
+    b('fav', fav ? 'Remove from favourites' : 'Favourite', fav ? 'starOn' : 'star', fav ? ' on' : '', fav),
+    b('album', 'Add to album', 'album'),
+    b('zoom', V.zoom ? 'Fit to screen' : 'Actual size', V.zoom ? 'shrink' : 'expand', '', V.zoom),
+    b('info', 'Details', 'info', '', side),
+    b('copy', 'Copy image', 'copy'),
+    b('download', 'Download', 'download'),
+    b('delete', 'Delete', 'trash', ' danger'),
+  ].join('');
+  $('.vnav.prev').disabled = V.i === 0;
+  $('.vnav.next').disabled = V.i >= V.ids.length - 1;
+  if (V.sideFor !== it.id) {
+    const peers = promptPeers(it).slice(0, 24);
+    V.side = { same: peers.map((o) => o.id), dup: [] };
+    V.sideFor = it.id;
+    $('#vside').innerHTML = sideHTML(it, peers);
+    $$('#vside [data-cell]').forEach(loadMosaicCell);
+  }
+  paintStrip();
+}
+
+function paintStrip() {
+  const strip = $('#vstrip');
+  if (!strip) return;
+  let start = Number(strip.dataset.start);
+  if (!strip.dataset.start || V.i < start + 4 || V.i > start + 26) {
+    start = Math.max(0, Math.min(V.ids.length - 31, V.i - 15));
+    const end = Math.min(V.ids.length, start + 31);
+    strip.dataset.start = String(start);
+    strip.innerHTML = V.ids.slice(start, end).map((id, k) =>
+      `<button type="button" class="cell strip-item" data-cell="${esc(id)}" data-strip="${esc(id)}" aria-label="Show item ${start + k + 1}"><img alt=""></button>`).join('');
+    $$('#vstrip [data-cell]').forEach(loadMosaicCell);
+  }
+  strip.querySelectorAll('.strip-item').forEach((btn) => btn.classList.toggle('on', btn.dataset.strip === curId()));
+  strip.querySelector('.on')?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+}
+
+async function loadViewerMedia() {
+  const it = S.byId.get(curId());
+  if (!it) return;
+  const token = {};
+  V.token = token;
+  const m = $('#vmedia');
+  m.classList.toggle('zoomed', V.zoom);
+  const thumb = thumbURL.get(it.key);
+  m.innerHTML = `${thumb && !it.isVideo ? `<img class="blur" src="${thumb}" alt="">` : ''}<span class="spin" role="status" aria-label="Loading photo"></span>`;
+  const u = await originalURL(it);
+  if (V.token !== token || !$('#viewer').open) return;
+  if (!u) {
+    m.innerHTML = '<p class="vmsg">The original file is not connected. Reconnect the folder to view it.</p>';
+    return;
+  }
+  if (it.isVideo) {
+    m.innerHTML = `<video src="${u}" controls playsinline></video>`;
+  } else {
+    const img = new Image();
+    img.alt = it.prompt || it.file;
+    img.src = u;
+    await (img.decode ? img.decode() : Promise.resolve()).catch(() => {});
+    if (V.token !== token) return;
+    m.replaceChildren(img);
+  }
+  prefetchNear();
+}
+
+/* Warm the neighbours so the next arrow press shows its photo at once. */
+function prefetchNear() {
+  for (const d of [1, 2, -1]) {
+    const o = S.byId.get(V.ids[V.i + d]);
+    if (o && !o.isVideo) originalURL(o).then((u) => { if (u) new Image().src = u; });
+  }
+}
+
+
+/* Duplicates are checked when asked for, and each block's answer is kept. */
+
+function sideHTML(it, peers) {
+  const u = U(it.id);
+  const albums = S.albums.filter((a) => a.ids.includes(it.id));
+  const source = it.source ? it.source[0].toUpperCase() + it.source.slice(1) : '—';
+  const mini = (o, kind) => `<button type="button" class="cell mini" data-cell="${esc(o.id)}" data-jump="${esc(o.id)}" data-kind="${kind}" style="width:${R(Math.min(160, Math.max(56, 96 * o.ratio)))};height:${R(96)}" aria-label="Open ${esc(o.file)}"><img alt=""></button>`;
+  const section = (title, body, open = true) => `<details class="vsec"${open ? ' open' : ''}><summary>${esc(title)}</summary><div class="vsec-body">${body}</div></details>`;
+  const prompt = it.prompt
+    ? `<p class="vprompt" data-clamp>${esc(it.prompt)}</p><button type="button" class="txt small" data-expand>Show more</button>`
+    : '<p class="muted small">No prompt in the info file.</p>';
+  return `
+    ${section('Prompt', `${prompt}<div class="vactions"><button type="button" class="btn quiet" data-v="copy-prompt"${it.prompt ? '' : ' disabled'}>Copy prompt</button></div>`)}
+    ${section('Details', `<dl class="kv">
+        <dt>Date</dt><dd>${esc(it.ts ? new Date(it.ts).toLocaleString() : 'No date')}</dd>
+        <dt>Source</dt><dd>${esc(source)}</dd>
+        <dt>Model</dt><dd>${esc(it.model || '—')}</dd>
+        <dt>Size</dt><dd>${it.width ? `${it.width} × ${it.height}` : '—'} · ${fmtBytes(it.size)}</dd>
+        <dt>Project</dt><dd>${esc(it.project || '—')}</dd>
+        <dt>File</dt><dd class="mono">${esc(it.file)}</dd>
+      </dl><div class="vactions"><button type="button" class="btn quiet" data-v="open-image">Open image</button><button type="button" class="btn quiet" data-v="open-json"${S.infos[it.id] ? '' : ' disabled'}>Open info JSON</button></div>`)}
+    ${it.prompt ? section(`Same prompt · ${peers.length}`, peers.length ? `<div class="strip">${peers.map((o) => mini(o, 'same')).join('')}</div>` : '<p class="muted small">No other photos with this prompt.</p>', true) : ''}
+    ${albums.length ? section('Albums', `<div class="chips">${albums.map((a) => `<span class="chip">${esc(a.name)}</span>`).join('')}</div>`, false) : ''}`;
+}
+
+/* Sub-collections of the open collection, shown above its blocks. */
+function subCollectionsHTML(p, parentId, items) {
+  const pid = encodeURIComponent(p.id);
+  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
+  const kids = cols.filter((c) => c.parentId === parentId);
+  if (!kids.length) return '';
+  const groups = kids.map((c) => {
+    const ids = new Set(descendantIds(c.id));
+    return { c, its: items.filter((i) => ids.has(i.collectionId)), sub: cols.filter((x) => x.parentId === c.id).length };
+  });
+  const tiles = groups.map(({ c, its, sub }) => tile(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, its, c.name || 'Untitled',
+    `${its.length} blocks${sub ? ` · ${sub} sub-collections` : ''}`)).join('');
+  return `<div class="page overview">${groupHTML('Sub-collections', `<div class="rail">${tiles}</div>`)}</div>`;
+}
+
+/* The path from the top collection down to this one, for the breadcrumb. */
+function collectionTrail(p, cid) {
+  const pid = encodeURIComponent(p.id);
+  const path = [];
+  let cur = S.takeout.collections.find((c) => c.id === cid);
+  for (let guard = 0; cur && guard < 50; guard++) {
+    path.unshift(cur);
+    cur = cur.parentId ? S.takeout.collections.find((c) => c.id === cur.parentId) : null;
+  }
+  return path.map((c, k) => {
+    const name = esc(c.name || 'Untitled');
+    const label = k === path.length - 1 ? `<span>${name}</span>` : `<a href="#/project/${pid}/col/${encodeURIComponent(c.id)}">${name}</a>`;
+    return `<span>/</span>${label}`;
+  }).join('');
+}
+
+function openViewer(id, ids) {
+  V.ids = ids && ids.includes(id) ? ids : [id];
+  V.i = V.ids.indexOf(id);
+  V.zoom = false;
+  const d = $('#viewer');
+  if (!d.open) {
+    d.innerHTML = viewerShell();
+    d.tabIndex = -1;
+    d.classList.toggle('side-open', window.matchMedia('(min-width: 761px)').matches);
+    d.showModal();
+  }
+  paintViewer();
+  loadViewerMedia();
+  keepViewerFocus();
+}
+
+/* Keys work while the viewer is open, wherever the focus was. */
+function keepViewerFocus() {
+  const v = $('#viewer');
+  if (!v.contains(document.activeElement)) v.focus();
+}
+
+function move(d) {
+  const i = Math.min(V.ids.length - 1, Math.max(0, V.i + d));
+  if (i === V.i) return;
+  V.i = i;
+  paintViewer();
+  loadViewerMedia();
+  keepViewerFocus();
+}
+
+function onViewerKey(e) {
+  const keys = {
+    ArrowRight: () => move(1), ArrowLeft: () => move(-1),
+    f: () => viewerAct('fav'), i: () => viewerAct('info'), z: () => viewerAct('zoom'),
+  };
+  const fn = keys[e.key];
+  if (fn) { e.preventDefault(); fn(); }
+}
+
+
+async function boot() {
+  syncUnits();
+  $$('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
   bindEvents();
   try {
     await DB.open();
     S.items = ((await DB.get('meta', 'index')) || []).map(derive);
     S.byId = new Map(S.items.map((i) => [i.id, i]));
+    S.takeout = (await DB.get('meta', 'takeout')) || S.takeout;
+    S.infos = (await DB.get('meta', 'infos')) || {};
     const keys = await DB.keys('user');
     const vals = await DB.all('user');
     keys.forEach((k, n) => {
@@ -2396,20 +1987,15 @@ async function boot() {
     setTheme(S.prefs.theme || 'auto');
     S.root = (await DB.get('handles', 'root')) || null;
     if (S.root && HAS_PICKER) {
-      try {
-        S.needsPerm = (await S.root.queryPermission({
-          mode: 'read'
-        })) !== 'granted';
-      } catch {
-        S.needsPerm = true;
-      }
+      try { S.needsPerm = (await S.root.queryPermission({ mode: 'readwrite' })) !== 'granted'; } catch { S.needsPerm = true; }
     }
   } catch (err) {
     console.error(err);
     toast('Saved data could not be opened. Private browsing can block storage.');
   }
   route();
-  probeVideos();
+  if (S.root && !S.needsPerm) scan(walk(S.root));   // the cached library is already on screen
+  else probeVideos();
 }
 
 boot().catch((err) => console.error(err));
