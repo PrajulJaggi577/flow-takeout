@@ -1,31 +1,22 @@
 'use strict';
-
 const HAS_PICKER = 'showDirectoryPicker' in window;
 const IMG_RE = /\.(jpe?g|png|webp|gif)$/i;
 const VID_RE = /\.(mp4|webm|mov)$/i;
 const MEDIA_RE = /\.(jpe?g|png|webp|gif|mp4|webm|mov)$/i;
-let REM = 16, GAP = 1, GAP_ROW = 1, CAP_H = 46;
+let REM = 16, GAP = 1, GAP_ROW = 1;
 const R = (px) => `${(px / REM).toFixed(4)}rem`;
-function syncUnits() {
-  REM = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  GAP = 1;
-  GAP_ROW = 1;
-  CAP_H = REM * 2.875;
-}
-const HOVER_DEVICE = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-const capOn = () => S.page.name !== 'photos';
-const capH = () => (capOn() && !HOVER_DEVICE ? CAP_H : 0);
+/* Breakpoints: must match the media queries in css/app.css. */
+const BP = { phone: '(max-width: 760px)', desktop: '(min-width: 761px)' };
+const capOn = () => S.page.name !== 'photos' || S.caps;
 const BAND = 1200;
 const THUMB_MAX = 520;
-const THUMB_JOBS = 3;
-
+// thumbnails decode in parallel: 3 at most (measured: more jobs delay the first photos and hold more full-size bitmaps in memory), fewer on small machines
+const THUMB_JOBS = Math.max(2, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
 const FILTER0 = { type: '', model: '', period: '' };
-const PRESETS = { mixed: [160, 230, 320, 420] };
+const PRESETS = { mixed: [160, 230, 320, 420], grid: [120, 170, 230, 300] };
 const ZOOM_LABELS = ['S', 'M', 'L', 'XL'];
 const filtersOn = () => !!(S.f.type || S.f.model || S.f.period || S.q);
 const filterCount = () => (S.f.type ? 1 : 0) + (S.f.model ? 1 : 0) + (S.f.period ? 1 : 0);
-
-
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,6 +26,7 @@ const ymd = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${Strin
 const monthName = (m) => new Date(`${m}-01T12:00`).toLocaleDateString(undefined, { month: 'long' });
 const dateShort = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const fmtDate = (ts) => (ts ? dateShort.format(new Date(ts)) : 'No date');
+const modelName = (m) => (m ? m.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '');
 const fmtBytes = (n) => (!Number.isFinite(n) ? '' : n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const blocksText = (n) => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 const ICON = {
@@ -54,7 +46,6 @@ const ICON = {
   left: '<path d="M15 5l-7 7 7 7"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
   play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
-  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
@@ -63,7 +54,6 @@ const ICON = {
 const icon = (n) => (ICON[n] ? `<svg class="ico ico-${n}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>` : '');
 const optsOf = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-
 const DB = (() => {
   let db = null;
   const open = () => new Promise((res, rej) => {
@@ -89,7 +79,6 @@ const DB = (() => {
     all: (s) => tx(s, 'readonly', (o) => o.getAll()),
   };
 })();
-
 const S = {
   items: [],
   takeout: { projects: [], collections: [], stacks: [] },
@@ -98,6 +87,7 @@ const S = {
   albums: [],
   root: null,
   needsPerm: false,
+  caps: false,
   peerIndex: null,
   reading: false,
   infos: {},
@@ -113,15 +103,113 @@ const S = {
 };
 const V = { ids: [], i: 0, url: null, zoom: false, token: null };
 const LAY = { blocks: [], bands: new Map(), mounted: new Map(), height: 0 };
-
 const U = (id) => S.user.get(id) || {};
 const isFav = (it) => U(it.id).fav ?? it.takeoutFav;
+const saveAlbums = () => DB.put('user', '__albums', S.albums);
+const peerIndexFor = () => {
+  if (S.peerIndex) return S.peerIndex;
+  S.peerIndex = new Map();
+  for (const o of S.items) {
+    const k = normPrompt(o.prompt);
+    if (!k) continue;
+    if (!S.peerIndex.has(k)) S.peerIndex.set(k, []);
+    S.peerIndex.get(k).push(o);
+  }
+  return S.peerIndex;
+};
+const jobQ = [];
+let jobBusy = 0;
+const thumbURL = new Map();
+const thumbPending = new Map();
+/* Each day is a section with its own sticky date bar. */
+const DAY_H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--day-h')) || 44;
+const DAY_GAP = 1;
+/* Wall chrome: a date pill that names the day at the top of the view. */
+const TOP_H = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top')) || 64;
+const isPhone = () => window.matchMedia(BP.phone).matches;
+const barH = () => (isPhone() ? 0 : $('.stickybar')?.offsetHeight || 0);
+const wallY = () => ($('#wall')?.getBoundingClientRect().top ?? 0) + window.scrollY;
+const originals = new Map();
+let scrollRaf = 0;
+let progressT0 = 0, progressDecile = -1;
+const progressDone = () => { $('#progress').hidden = true; $('#live').textContent = 'Library ready'; };
+const hasPopover = 'popover' in HTMLElement.prototype;
+const showPop = (el) => { if (hasPopover) { try { el.showPopover(); } catch {} } else el.hidden = false; };
+const hidePop = (el) => { if (hasPopover) { try { el.hidePopover(); } catch {} } else el.hidden = true; };
+let toastT = 0;
+const actionButton = (v, label, ic, extra = '', pressed, cls = 'btn text') => `<button type="button" class="${cls}${extra}" data-v="${v}" title="${label}" aria-label="${label}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${icon(ic)}<span class="lbl">${label}</span></button>`;
+/* One labelled control. `tag` is label when the control needs the label element to name it. */
+const field = (label, control, cls = '', tag = 'div') => `<${tag} class="field ${cls}"><span>${label}</span>${control}</${tag}>`;
+const fieldHTML = (f) => `<label class="field"><span>${esc(f.label)}</span>${f.type === 'select'
+  ? `<select name="${esc(f.name)}">${optsOf(f.options, f.value)}</select>`
+  : `<input name="${esc(f.name)}" value="${esc(f.value || '')}" autocomplete="off">`}</label>`;
+const THEMES = ['auto', 'light', 'dark'];
+const themePref = () => { try { return localStorage.getItem('flow-theme') || 'auto'; } catch { return 'auto'; } };
+/* Touch: press and hold a photo to select it; a normal tap still opens it. */
+let pressT = 0, pressedSel = false;
+document.addEventListener('pointerdown', (e) => {
+  const block = e.pointerType === 'touch' && e.target.closest?.('#wall .block');
+  if (!block) return;
+  pressedSel = false;
+  pressT = setTimeout(() => {
+    pressedSel = true;
+    toggleSel(block.dataset.id);
+    repaintSelection();
+    if (navigator.vibrate) navigator.vibrate(12);
+  }, 500);
+});
+['pointerup', 'pointercancel', 'pointermove'].forEach((t) => document.addEventListener(t, () => clearTimeout(pressT), { passive: true }));
+document.addEventListener('click', (e) => {
+  if (!pressedSel) return;
+  pressedSel = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+const curId = () => V.ids[V.i];
+const CAL = { year: 0, month: 0 };
+const pad2 = (n) => String(n).padStart(2, '0');
+const dateLabel = () => (S.f.period ? fmtPeriod(S.f.period) : 'Any date');
+const dayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+const dayLabels = new Map();
+const fmtDayLong = (key) => {
+  if (!dayLabels.has(key)) dayLabels.set(key, dayLong.format(new Date(`${key}T12:00`)));
+  return dayLabels.get(key);
+};
+const normPrompt = (p) => (p || '').trim().toLowerCase().replace(/\s+/g, ' ');
+let saveT = 0;
+let relT = 0;
+const channelHead = (title, meta, actions = '', metaId = '') => `
+    <header class="channel">
+      <div class="channel-head">
+        <div>
+          <h1 class="channel-title">${esc(title)}</h1>
+          <p class="channel-meta"${metaId ? ` id="${metaId}"` : ''}>${meta}</p>
+        </div>
+        <div class="channel-actions">${actions}</div>
+      </div>
+    </header>`;
+const groupHTML = (title, body) => `<section class="group"><h2 class="group-title">${esc(title)}</h2>${body}</section>`;
+const tileLink = (href, inner, title, meta) => `<a class="tile" href="${href}">${inner}<span class="tile-name">${esc(title)}</span><span class="tile-meta">${esc(meta)}</span></a>`;
+const tile = (href, items, title, meta) => tileLink(href, mosaicHTML(items), title, meta);
+/* Duplicates are checked when asked for, and each block's answer is kept. */
+
+const vopt = (v, label, ic, extra = '') => actionButton(v, label, ic, extra, undefined, 'btn');
+$$('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
+applyTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); });
+
+
+
+/* ======== DATA: library, files, thumbnails, saved state ======== */
+
+
 function setU(id, patch) {
   const rec = { ...U(id), ...patch };
   S.user.set(id, rec);
   DB.put('user', id, rec);
 }
-const saveAlbums = () => DB.put('user', '__albums', S.albums);
+
 
 function parseDate(s) {
   if (!s) return null;
@@ -165,16 +253,14 @@ async function readDims(file) {
   return null;
 }
 
+
 function derive(it) {
   it.ts = parseDate(it.createdAt);
-  const r = it.width && it.height ? it.width / it.height : (it.isVideo ? 16 / 9 : 4 / 3);
+  const r = it.width && it.height ? it.width / it.height : 4 / 3;
   it.ratio = Math.min(3, Math.max(0.33, r));
   return it;
 }
 
-function pressOne(group, el) {
-  group.forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
-}
 
 function applyFilters(base) {
   const q = S.q, f = S.f;
@@ -187,22 +273,12 @@ function applyFilters(base) {
   });
 }
 
-const peerIndexFor = () => {
-  if (S.peerIndex) return S.peerIndex;
-  S.peerIndex = new Map();
-  for (const o of S.items) {
-    const k = normPrompt(o.prompt);
-    if (!k) continue;
-    if (!S.peerIndex.has(k)) S.peerIndex.set(k, []);
-    S.peerIndex.get(k).push(o);
-  }
-  return S.peerIndex;
-};
 
 function sortItems(list) {
   const dir = S.sort === 'oldest' ? 1 : -1;
   return list.slice().sort((a, b) => (a.ts == null) - (b.ts == null) || (a.ts == null ? 0 : dir * (a.ts - b.ts)));
 }
+
 
 async function* walk(dir, prefix = '') {
   for await (const [name, h] of dir.entries()) {
@@ -212,11 +288,13 @@ async function* walk(dir, prefix = '') {
   }
 }
 
+
 async function dirOf(it) {
   let d = S.root;
   for (const seg of (it.dir || '').split('/').filter(Boolean)) d = await d.getDirectoryHandle(seg);
   return d;
 }
+
 
 async function fileOf(it) {
   if (S.files.has(it.id)) return S.files.get(it.id);
@@ -228,11 +306,13 @@ async function fileOf(it) {
   } catch { return null; }
 }
 
+
 async function scan(src) {
   S.reading = true;
   try { await scanLibrary(src); }
   finally { S.reading = false; }
 }
+
 
 async function scanLibrary(src) {
   progress('Reading folder');
@@ -336,6 +416,7 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
+
 async function pickFolder() {
   if (!HAS_PICKER) return $('#fileFallback').click();
   let dir;
@@ -351,7 +432,6 @@ async function pickFolder() {
   return scan(walk(dir));
 }
 
-
 /* Refresh the library from the remembered folder. Asks for permission if the browser needs it. */
 async function reconnect() {
   if (!S.root) return pickFolder();
@@ -360,6 +440,7 @@ async function reconnect() {
   if (p !== 'granted') return toast('Folder access was not granted');
   return scan(walk(S.root));
 }
+
 
 function onFallback(e) {
   const files = [...e.target.files];
@@ -370,41 +451,67 @@ function onFallback(e) {
   scan(files.map((f) => ({ path: f.webkitRelativePath || f.name, get: async () => f })));
 }
 
-const jobQ = [];
-let jobBusy = 0;
-function runQueued(fn, front) {
+
+/* Thumbnail queue. Urgent jobs (covers, filmstrip) go first; wall photos go nearest-to-the-viewport first;
+   a wall photo that has scrolled out of the mounted range is dropped, not decoded. */
+const DROPPED = Symbol('dropped');
+function runQueued(fn, id, urgent = false) {
   return new Promise((res, rej) => {
-    const job = { fn, res, rej };
-    if (front) jobQ.unshift(job); else jobQ.push(job);
+    jobQ.push({ fn, res, rej, id, urgent });
     pumpJobs();
   });
 }
+function nextJob() {
+  let best = 0, bestD = Infinity;
+  for (let k = 0; k < jobQ.length; k++) {
+    const j = jobQ[k];
+    if (j.urgent) return k;
+    const d = LAY.dist ? LAY.dist.get(j.id) : 0;
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  return best;
+}
+
+
 function pumpJobs() {
+  if (LAY.dist) {
+    for (let k = jobQ.length - 1; k >= 0; k--) {
+      const j = jobQ[k];
+      if (!j.urgent && !LAY.dist.has(j.id)) { jobQ.splice(k, 1); j.rej(DROPPED); }
+    }
+  }
   while (jobBusy < THUMB_JOBS && jobQ.length) {
-    const j = jobQ.shift();
+    const j = jobQ.splice(nextJob(), 1)[0];
     jobBusy++;
     Promise.resolve().then(j.fn).then(j.res, j.rej).finally(() => { jobBusy--; pumpJobs(); });
   }
 }
 
-const thumbURL = new Map();
-const thumbPending = new Map();
 
-function urlFor(it, front = false) {
+function urlFor(it, urgent = false) {
   if (thumbURL.has(it.key)) return Promise.resolve(thumbURL.get(it.key));
   if (!thumbPending.has(it.key)) {
-    const p = loadThumb(it, front).finally(() => thumbPending.delete(it.key));
+    const p = loadThumb(it, urgent).finally(() => thumbPending.delete(it.key));
     thumbPending.set(it.key, p);
+  } else if (urgent) {
+    const q = jobQ.find((x) => x.id === it.id);
+    if (q) q.urgent = true;
   }
   return thumbPending.get(it.key);
 }
 
-async function loadThumb(it, front) {
+
+/* Resolves to a URL, null (nothing to show), or undefined (dropped: the photo left the screen; ask again if it returns). */
+async function loadThumb(it, urgent) {
   let rec = await DB.get('thumbs', it.key);
   if (!rec) {
     const f = await fileOf(it);
     if (!f) return null;
-    rec = await runQueued(() => (it.isVideo ? videoFrame(f) : bitmapThumb(f)), front).catch(() => null);
+    try {
+      rec = await runQueued(() => (it.isVideo ? videoFrame(f) : bitmapThumb(f)), it.id, urgent);
+    } catch (e) {
+      return e === DROPPED ? undefined : null;
+    }
     if (!rec) return null;
     await DB.put('thumbs', it.key, rec);
   }
@@ -414,10 +521,12 @@ async function loadThumb(it, front) {
   return u;
 }
 
+
 function fitSize(w, h, max = THUMB_MAX) {
   const s = Math.min(1, max / Math.max(w, h));
   return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))];
 }
+
 
 function drawTo(src, w, h) {
   const c = document.createElement('canvas');
@@ -427,12 +536,14 @@ function drawTo(src, w, h) {
   return c;
 }
 
+
 async function bitmapThumb(f) {
   const bmp = await createImageBitmap(f);
   const [w, h] = fitSize(bmp.width, bmp.height);
   const canvas = drawTo(bmp, w, h);
   bmp.close?.();
-  const blob = await new Promise((res) => canvas.toBlob(res, 'image/webp', 0.84));
+  // JPEG encodes about 9x faster than WebP at this size; each saved thumbnail keeps its own type, so older ones still show
+  const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
   if (!blob) throw new Error('encode failed');
   return { blob };
 }
@@ -460,6 +571,7 @@ function useVideo(f, ms, run) {
   });
 }
 
+
 function videoFrame(f) {
   return useVideo(f, 8000, (v, ok, fail) => {
     v.onloadeddata = () => { v.currentTime = 0.1; };
@@ -467,14 +579,118 @@ function videoFrame(f) {
       const [w, h] = [v.videoWidth, v.videoHeight];
       if (!w || !h) return fail(new Error('no frame'));
       const [tw, th] = fitSize(w, h);
-      drawTo(v, tw, th).toBlob((blob) => (blob ? ok({ blob, w, h }) : fail(new Error('encode'))), 'image/webp', 0.8);
+      drawTo(v, tw, th).toBlob((blob) => (blob ? ok({ blob, w, h }) : fail(new Error('encode'))), 'image/jpeg', 0.85);
     };
   });
 }
 
-/* Each day is a section with its own sticky date bar. */
-const DAY_H = 44;
-const DAY_GAP = 20;
+
+function missingOf(it) {
+  const m = [];
+  if (!it.hasInfo) m.push('No info file');
+  if (!it.prompt) m.push('No prompt');
+  if (!it.projectId) m.push('No project');
+  return m;
+}
+
+
+async function originalURL(it) {
+  if (originals.has(it.id)) return originals.get(it.id);
+  const f = await fileOf(it);
+  if (!f) return null;
+  const u = URL.createObjectURL(f);
+  originals.set(it.id, u);
+  if (originals.size > 60) {
+    const oldest = originals.keys().next().value;
+    if (oldest !== it.id) { URL.revokeObjectURL(originals.get(oldest)); originals.delete(oldest); }
+  }
+  return u;
+}
+
+
+function promptPeers(it) {
+  const k = normPrompt(it.prompt);
+  if (!k) return [];
+  return (peerIndexFor().get(k) || []).filter((o) => o.id !== it.id);
+}
+
+/* Smart albums are rebuilt from the library on every visit and never saved. */
+async function probeVideos() {
+  await mapLimit(S.items.filter((it) => it.isVideo && !it.width), 3, async (it) => {
+    const f = await fileOf(it);
+    if (!f) return;
+    const d = await probeVideo(f).catch(() => null);
+    if (d) learnSize(it, d.w, d.h);
+  });
+}
+
+
+function probeVideo(f) {
+  return useVideo(f, 2500, (v, ok, fail) => {
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => (v.videoWidth ? ok({ w: v.videoWidth, h: v.videoHeight }) : fail(new Error('no size')));
+  });
+}
+
+
+function saveIndexSoon() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => DB.put('meta', 'index', S.items), 1500);
+}
+
+/* A video's real size, learned from its thumbnail when the index had none. */
+function learnSize(it, w, h) {
+  it.width = w;
+  it.height = h;
+  derive(it);
+  saveIndexSoon();
+  relayoutSoon();
+}
+
+
+function promptGroups() {
+  const visible = S.items;
+  const byPrompt = new Map();
+  for (const it of visible) {
+    const k = normPrompt(it.prompt);
+    if (!k) continue;
+    if (!byPrompt.has(k)) byPrompt.set(k, []);
+    byPrompt.get(k).push(it);
+  }
+  return [...byPrompt]
+    .filter(([, xs]) => xs.length > 1)
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([k, xs]) => ({ key: `p:${k}`, title: xs[0].prompt.trim().slice(0, 90), items: xs }));
+}
+
+
+function checkGroups() {
+  const visible = S.items;
+  return [
+    { key: 'incomplete', title: 'Incomplete', items: visible.filter((i) => !i.hasInfo || !i.prompt || !i.projectId) },
+    { key: 'nodims', title: 'No dimensions', items: visible.filter((i) => !i.width) },
+  ].filter((g) => g.items.length);
+}
+
+/* 'exact' when the files are identical, 'similar' when the pictures look the same, else null. */
+
+/* Candidates share the prompt and the pixel size. Anything else is not a duplicate. */
+function sourceGroups() {
+  const visible = S.items;
+  return [{ key: 'uploaded', title: 'Uploaded', items: visible.filter((i) => i.source === 'uploaded') }]
+    .filter((g) => g.items.length);
+}
+
+
+/* ======== LAYOUT: justified and square rows, day groups, scrolling ======== */
+
+
+function syncUnits() {
+  REM = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  GAP = 1;
+  GAP_ROW = 1;
+}
+
 
 function groupByDay(list) {
   const out = [];
@@ -490,6 +706,7 @@ function groupByDay(list) {
   return out;
 }
 
+
 function layoutBlocks(list, W) {
   const blocks = [];
   let y = 0;
@@ -500,24 +717,35 @@ function layoutBlocks(list, W) {
     blocks.push({ kind: 'day', y: top, bottom: contentTop + lay.height, label: g.label, n: g.items.length, ts: g.items[0] ? g.items[0].ts : 0 });
     for (const b of lay.blocks) {
       const yy = contentTop + b.y;
-      blocks.push({ kind: 'block', it: b.it, x: b.x, y: yy, w: b.w, imgH: b.imgH, bottom: yy + b.imgH + capH() });
+      blocks.push({ kind: 'block', it: b.it, x: b.x, y: yy, w: b.w, imgH: b.imgH, bottom: yy + b.imgH });
     }
     y = contentTop + lay.height + DAY_GAP;
   }
   return { blocks, height: Math.max(0, y - DAY_GAP) };
 }
 
+
 function layoutGroup(list, W) {
-  if (S.layout === 'mixed') return layoutMixed(list, W);
-  return layoutMixed(list, W);
+  return S.layout === 'grid' ? layoutSquare(list, W) : layoutMixed(list, W);
+}
+
+/* Square grid: equal cells, the photo fills each one (cropped to the cell). */
+function layoutSquare(list, W) {
+  const target = S.size;
+  const colsFull = Math.max(1, Math.round((W + GAP) / (target + GAP)));
+  const blocks = [];
+  let y = 0;
+  for (let i = 0; i < list.length;) {
+    const k = Math.min(colsFull, list.length - i);           // every row reaches the right edge, including a day's last row
+    const cell = k === 1 ? Math.min(target, W) : (W - GAP * (k - 1)) / k;
+    list.slice(i, i + k).forEach((it, c) => blocks.push({ it, x: c * (cell + GAP), y, w: cell, imgH: cell }));
+    y += cell + GAP_ROW;
+    i += k;
+  }
+  return { blocks, height: Math.max(0, y - GAP_ROW) };
 }
 
 /* How many shared columns a block spans: wide photos span more. */
-function colsFor(W) {
-  const n = Math.max(1, Math.floor((W + GAP) / (S.size + GAP)));
-  return { n, w: (W - GAP * (n - 1)) / n };
-}
-
 
 /* Rows: justified rows. Every block in a row shares its height, so edges line up
    like a grid, while each photo keeps its own proportion. */
@@ -560,21 +788,17 @@ function layoutMixed(list, W) {
       blocks.push({ it, x, y, w, imgH: r.h });
       x += w + GAP;
     }
-    y += r.h + capH() + GAP_ROW;
+    y += r.h + GAP_ROW;
   }
   return { blocks, height: Math.max(0, y - GAP_ROW) };
 }
+
 
 function measureStickyBar() {
   const sb = $('#stickybar');
   if (sb) document.documentElement.style.setProperty('--tb-h', R(sb.offsetHeight));
 }
 
-/* Wall chrome: a date pill that names the day at the top of the view. */
-const TOP_H = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top')) || 64;
-const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
-const barH = () => (isPhone() ? 0 : $('.stickybar')?.offsetHeight || 0);
-const wallY = () => ($('#wall')?.getBoundingClientRect().top ?? 0) + window.scrollY;
 
 function buildWallChrome() {
   $('.datepill')?.remove();
@@ -586,6 +810,7 @@ function buildWallChrome() {
   $('.main').appendChild(pill);
   syncWallChrome();
 }
+
 
 function syncWallChrome() {
   const days = LAY.days || [];
@@ -600,6 +825,7 @@ function syncWallChrome() {
   const headerScreenY = wallY() + cur.y - window.scrollY;
   pill.hidden = headerScreenY >= barH() + TOP_H() - 4;
 }
+
 
 function relayout() {
   const wall = $('#wall');
@@ -623,6 +849,19 @@ function relayout() {
   update();
 }
 
+
+/* Indices of the photo blocks whose rows overlap [a, b] (px, from the top of the wall). */
+function photosBetween(a, b) {
+  const out = [];
+  for (let k = Math.max(0, Math.floor(a / BAND)); k <= Math.max(0, Math.floor(b / BAND)); k++) {
+    for (const i of LAY.bands.get(k) || []) {
+      const bl = LAY.blocks[i];
+      if (bl.kind === 'block' && bl.y <= b && bl.bottom >= a) out.push(i);
+    }
+  }
+  return out;
+}
+
 function update() {
   const wall = $('#wall');
   if (!wall || !LAY.blocks.length) return;
@@ -636,14 +875,25 @@ function update() {
       if (bl.y <= b && bl.bottom >= a) want.add(i);
     }
   }
+  // thumbnails: the photos on screen, plus up to two screens ahead; the queue drops any that fall outside that
+  const vBottom = top + window.innerHeight;
+  const ahead = photosBetween(top - window.innerHeight, top + 2 * window.innerHeight);
+  LAY.dist = new Map();
+  for (const i of [...want, ...ahead]) {
+    const bl = LAY.blocks[i];
+    if (bl.kind === 'block') LAY.dist.set(bl.it.id, bl.bottom < top ? top - bl.bottom : bl.y > vBottom ? bl.y - vBottom : 0);
+  }
+  for (const i of ahead) urlFor(LAY.blocks[i].it).catch(() => {});
   for (const [i, el] of LAY.mounted) {
     if (!want.has(i)) { el.remove(); LAY.mounted.delete(i); }
   }
   for (const i of want) if (!LAY.mounted.has(i)) mount(i, wall);
+  pumpJobs();
   LAY.visible = new Set();
   for (const i of want) if (LAY.blocks[i].kind === 'block') LAY.visible.add(LAY.blocks[i].it.id);
   syncWallChrome();
 }
+
 
 function mount(i, wall) {
   const bl = LAY.blocks[i];
@@ -653,7 +903,7 @@ function mount(i, wall) {
     el.className = 'dgroup';
     el.style.top = R(bl.y);
     el.style.height = R(bl.bottom - bl.y);
-    el.innerHTML = `<div class="datebar">${esc(bl.label)}<span class="n">${bl.n}</span></div>`;
+    el.innerHTML = `<h2 class="datebar">${esc(bl.label)}<span class="n">${bl.n}</span></h2>`;
   } else {
     el = document.createElement('figure');
     el.className = `block${S.sel.has(bl.it.id) ? ' is-sel' : ''}`;
@@ -668,9 +918,10 @@ function mount(i, wall) {
   if (bl.kind === 'block') showFrame(el.querySelector('.frame'), bl.it);
 }
 
+
 function blockHTML(it, imgH) {
   const id = esc(it.id), title = esc(it.prompt || it.file), sel = S.sel.has(it.id);
-  const meta = [fmtDate(it.ts), it.model].filter(Boolean).join(' · ');
+  const meta = S.page.name === 'smart' && S.page.arg === 'incomplete' ? missingOf(it).join(' · ') : [fmtDate(it.ts), modelName(it.model)].filter(Boolean).join(' · ');
   const caption = capOn() ? `<figcaption class="cap"><span class="t">${title}</span><span class="m">${esc(meta)}</span></figcaption>` : '';
   return `<div class="frame" style="height:${R(imgH)}">
       <img alt="" decoding="async">
@@ -682,148 +933,35 @@ function blockHTML(it, imgH) {
     ${caption}`;
 }
 
+
 async function showFrame(frame, it) {
   if (!frame) return;
   const img = frame.querySelector('img');
   img.addEventListener('error', () => frame.classList.add('nofile'), { once: true });
   const cached = thumbURL.get(it.key);
   if (cached) { img.src = cached; return; }
-  let u = await urlFor(it, true);
+  let u = await urlFor(it);
+  if (u === undefined) return;
   if (!u && !it.isVideo) u = await originalURL(it);
   if (!frame.isConnected) return;
   if (!u) return frame.classList.add('nofile');
   img.src = u;
 }
 
-const originals = new Map();
-async function originalURL(it) {
-  if (originals.has(it.id)) return originals.get(it.id);
-  const f = await fileOf(it);
-  if (!f) return null;
-  const u = URL.createObjectURL(f);
-  originals.set(it.id, u);
-  if (originals.size > 60) {
-    const oldest = originals.keys().next().value;
-    if (oldest !== it.id) { URL.revokeObjectURL(originals.get(oldest)); originals.delete(oldest); }
-  }
-  return u;
-}
 
-let scrollRaf = 0;
 function onScroll() {
   if (scrollRaf || !S.base) return;
   scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; update(); });
 }
 
-let progressT0 = 0;
-function progress(label, n, total) {
-  const p = $('#progress');
-  p.hidden = false;
-  if (n <= 1 || !progressT0) progressT0 = performance.now();
-  const secs = n > 1 && total ? Math.round(((performance.now() - progressT0) / n) * (total - n) / 1000) : 0;
-  const left = secs >= 3 ? ` · about ${secs < 90 ? `${secs} s` : `${Math.round(secs / 60)} min`} left` : '';
-  p.innerHTML = `<div class="pl"><span>${esc(label)}</span>${total ? `<span>${n.toLocaleString()} / ${total.toLocaleString()}${left}</span>` : ''}</div>${total ? `<div class="pb"><i style="width:${Math.round((100 * n) / total)}%"></i></div>` : ''}`;
-}
-const progressDone = () => { $('#progress').hidden = true; };
 
-const hasPopover = 'popover' in HTMLElement.prototype;
-const showPop = (el) => { if (hasPopover) { try { el.showPopover(); } catch {} } else el.hidden = false; };
-const hidePop = (el) => { if (hasPopover) { try { el.hidePopover(); } catch {} } else el.hidden = true; };
-
-let toastT = 0;
-function toast(msg, action) {
-  const t = $('#toast');
-  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ''}`;
-  showPop(t);
-  if (action) t.querySelector('button').onclick = () => { action.fn(); hidePop(t); };
-  clearTimeout(toastT);
-  toastT = setTimeout(() => hidePop(t), action ? 6000 : 2600);
+function relayoutSoon() {
+  clearTimeout(relT);
+  relT = setTimeout(() => { if (S.base) relayout(); }, 500);
 }
 
-const fieldHTML = (f) => `<label class="field"><span>${esc(f.label)}</span>${f.type === 'select'
-  ? `<select name="${esc(f.name)}">${optsOf(f.options, f.value)}</select>`
-  : `<input name="${esc(f.name)}" value="${esc(f.value || '')}" autocomplete="off">`}</label>`;
 
-function dialog({ title, html = '', fields = [], actions }) {
-  const d = $('#dialog');
-  actions = actions || [{ label: 'Cancel', value: '' }, { label: 'OK', value: 'ok', solid: true }];
-  return new Promise((resolve) => {
-    d.innerHTML = `<form method="dialog" class="dbody">
-      <h2 id="dialog-title">${esc(title)}</h2>${html}
-      ${fields.map(fieldHTML).join('')}
-      <div class="dact">${actions.map((a) => `<button class="btn${a.solid ? ' solid' : a.danger ? ' danger' : ' text'}" value="${esc(a.value)}">${esc(a.label)}</button>`).join('')}</div>
-    </form>`;
-    const form = d.querySelector('form');
-    d.addEventListener('close', () => resolve({ action: d.returnValue, data: Object.fromEntries(new FormData(form)) }), { once: true });
-    d.showModal();
-    (form.querySelector('input,select') || form.querySelector('.solid') || form.querySelector('.dact .btn:not(.danger)'))?.focus();
-  });
-}
-
-async function askText(title, label) {
-  const r = await dialog({ title, fields: [{ name: 'v', label, value: '' }], actions: [{ label: 'Cancel', value: '' }, { label: 'Save', value: 'ok', solid: true }] });
-  return r.action === 'ok' ? (r.data.v || '').trim() || null : null;
-}
-
-async function addToAlbum(ids) {
-  const r = await dialog({
-    title: 'Add to album',
-    fields: [
-      { name: 'album', label: 'Album', type: 'select', options: [['', 'New album…'], ...S.albums.map((a) => [a.id, a.name])] },
-      { name: 'name', label: 'New album name', value: '' },
-    ],
-    actions: [{ label: 'Cancel', value: '' }, { label: 'Add', value: 'ok', solid: true }],
-  });
-  if (r.action !== 'ok') return null;
-  let album = S.albums.find((a) => a.id === r.data.album);
-  if (!album) {
-    const name = (r.data.name || '').trim();
-    if (!name) return null;
-    album = { id: uid(), name, ids: [] };
-    S.albums.push(album);
-  }
-  album.ids = uniq([...album.ids, ...ids]);
-  await saveAlbums();
-  toast(`Added to ${album.name}`);
-  return album;
-}
-
-function openMenu() {
-  $('#dialog').innerHTML = `<div class="dbody">
-    <h2 id="dialog-title">Data and help</h2>
-    <ul class="menu">
-      <li><button type="button" data-menu="keys">Keyboard shortcuts</button></li>
-    </ul>
-  </div>`;
-  $('#dialog').showModal();
-}
-
-function openKeys() {
-  return dialog({
-    title: 'Keyboard shortcuts',
-    html: `<dl class="keys">
-      <dt>/</dt><dd>Search</dd>
-      <dt>← →</dt><dd>Previous and next block</dd>
-      <dt>F</dt><dd>Favourite (viewer)</dd>
-      <dt>I</dt><dd>Details (viewer)</dd>
-      <dt>Z</dt><dd>Actual size (viewer)</dd>
-      <dt>Ctrl/⌘ A</dt><dd>Select all shown</dd>
-      <dt>Esc</dt><dd>Clear selection</dd>
-    </dl>`,
-    actions: [{ label: 'Done', value: '', solid: true }],
-  });
-}
-
-function download(blob, name) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-}
-
+/* ======== RENDER: pages, toolbar, lists, projects and albums ======== */
 
 
 function route() {
@@ -837,13 +975,17 @@ function route() {
   render();
 }
 
+
 function navFor(name) {
   if (name === 'album' || name === 'smart') return 'albums';
   if (name === 'project') return 'projects';
   return name;
 }
 
+
 function render() {
+  LAY.dist = new Map();   // leaving the wall: its queued photos are no longer wanted
+  pumpJobs();
   $('#q').disabled = !S.items.length;
   $('#q').placeholder = 'Search prompts and filenames';
   $('.datepill')?.remove();
@@ -873,7 +1015,6 @@ function render() {
     const arg = S.page.arg;
     S.base = null;
     if (!arg) { S.base = null; v.innerHTML = albumsHTML(); }
-    else if (arg.startsWith('f:')) v.innerHTML = folderPageHTML(arg);
     else openSmart();
   } else if (name === 'favs') {
     gallery('Favourites', S.items.filter(isFav), '');
@@ -886,41 +1027,33 @@ function render() {
   document.title = pageTitle();
 }
 
-const THEMES = ['auto', 'light', 'dark'];
-const themePref = () => { try { return localStorage.getItem('flow-theme') || 'auto'; } catch { return 'auto'; } };
-function applyTheme() {
-  const t = themePref();
-  document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
-  const btn = document.querySelector('[data-act="theme"]');
-  if (btn) btn.title = btn.getAttribute('aria-label') + `: ${t}`;
-}
-function cycleTheme() {
-  const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
-  try { localStorage.setItem('flow-theme', next); } catch {}
-  applyTheme();
-  toast(`Theme: ${next}`);
-}
 
 function pageTitle() {
   const h = document.querySelector('.channel-title');
   return h ? `${h.textContent} · flow` : 'flow — Takeout viewer, runs locally';
 }
 
+
 function introHTML() {
   return `<section class="intro" id="intro">
     <p class="eyebrow">Google Flow Takeout viewer</p>
     <h1>Your Flow photos, in your browser.</h1>
-    <p class="lede">Choose the folder from your Takeout export that contains <span class="mono">Flow/media</span>. Previews are read on this device. Nothing is uploaded.</p>
+    <p class="lede">Nothing is uploaded. Previews are read on this device.</p>
+    <pre class="tree" aria-label="Where the folder sits in your Takeout export">Takeout  ← choose this folder
+└── …
+    └── Flow
+        └── media   ← or choose this folder</pre>
     <ol class="steps">
       <li><span>1</span>Choose the folder</li>
-      <li><span>2</span>Wait while previews are read</li>
-      <li><span>3</span>Browse, search and favourite</li>
+      <li><span>2</span>Previews are read</li>
+      <li><span>3</span>Browse and search</li>
     </ol>
     ${S.root && S.needsPerm ? '<p class="proof">Your library is remembered on this device. Allow access once to read it again.</p>' : ''}
     <button class="btn solid" type="button" data-act="${S.root ? 'reconnect' : 'pick'}">${icon('folder')}${S.root ? 'Reconnect folder' : 'Choose folder'}</button>
-    <p class="drop-hint">Or drop the folder anywhere on this page.</p>
+    <p class="drop-hint">If nothing appears, check that the folder contains <span class="mono">Flow/media</span>. Or drop the folder anywhere on this page.</p>
   </section>`;
 }
+
 
 function gallery(title, base, extra) {
   S.base = base;
@@ -929,6 +1062,7 @@ function gallery(title, base, extra) {
   $('#view').innerHTML = `${channelHead(title, '', deleteBtn, 'meta')}${wallHTML(base)}`;
   refreshList();
 }
+
 
 function openAlbum() {
   const album = S.albums.find((a) => a.id === S.page.arg);
@@ -948,6 +1082,7 @@ function mosaicHTML(items) {
   return `<div class="mosaic${xs.length === 1 ? ' one' : ''}">${cells.join('')}</div>`;
 }
 
+
 async function loadMosaicCell(cell) {
   const it = S.byId.get(cell.dataset.cell);
   if (!it) return;
@@ -956,21 +1091,25 @@ async function loadMosaicCell(cell) {
   cell.querySelector('img').src = u;
 }
 
+
 function toolbarHTML(base) {
   const vals = (k) => uniq(base.map((i) => i[k]).filter(Boolean)).sort();
-  const sel = (name, label, first, pairs) => `<label class="field"><span>${label}</span><span class="sel"><select data-f="${name}">${optsOf([['', first], ...pairs], S.f[name])}</select></span></label>`;
-  const seg = (label, buttons) => `<div class="field"><span>${label}</span><div class="seg" role="group" aria-label="${label}">${buttons}</div></div>`;
+  const sel = (name, label, first, pairs) => field(label, `<span class="sel"><select data-f="${name}">${optsOf([['', first], ...pairs], S.f[name])}</select></span>`, '', 'label');
+  const seg = (label, buttons, cls = '') => field(label, `<div class="seg" role="group" aria-label="${label}">${buttons}</div>`, cls);
   const order = [['newest', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) =>
     `<button type="button" data-sort="${v}" aria-pressed="${S.sort === v}">${l}</button>`).join('');
+  const caps = [['0', 'Off'], ['1', 'On']].map(([v, l]) => `<button type="button" data-cap="${v}" aria-pressed="${S.caps === (v === '1')}">${l}</button>`).join('');
+  const layouts = [['mixed', 'Justified'], ['grid', 'Square']].map(([v, l]) => `<button type="button" data-layout="${v}" aria-pressed="${S.layout === v}">${l}</button>`).join('');
   const size = ZOOM_LABELS.map((l, k) =>
     `<button type="button" data-zoom="${k}" aria-pressed="${S.zoom === k}" aria-label="Size ${l}" title="Size ${l}">${l}</button>`).join('');
   return `
-    <details class="filters"${filterCount() ? ' open' : ''}><summary class="btn">${icon('filter')}Filters${filterCount() ? ` · ${filterCount()}` : ''}</summary><div class="filters-body">${sel('type', 'Type', 'All types', [['photo', 'Photos'], ['video', 'Videos']])}${sel('model', 'Model', 'All models', vals('model').map((v) => [v, v]))}<label class="field"><span>Date</span><button type="button" class="pill" id="datebtn" data-act="calendar">${esc(dateLabel())}</button></label></div></details>
-    <details class="filters view"><summary class="btn">${icon('sliders')}View</summary><div class="filters-body">${seg('Order', order)}${seg('Size', size)}</div></details>
+    <details class="filters"${filterCount() ? ' open' : ''}><summary class="btn">${icon('filter')}Filters${filterCount() ? ` · ${filterCount()}` : ''}</summary><div class="filters-body">${sel('type', 'Type', 'All types', [['photo', 'Photos'], ['video', 'Videos']])}${sel('model', 'Model', 'All models', vals('model').map((v) => [v, modelName(v)]))}${field('Date', `<button type="button" class="pill" id="datebtn" data-act="calendar">${esc(dateLabel())}</button>`, '', 'label')}</div></details>
+    <details class="filters view"><summary class="btn">${icon('sliders')}View</summary><div class="filters-body">${seg('Order', order)}${seg('Layout', layouts)}${seg('Size', size)}${seg('Captions', caps, 'cap-field')}</div></details>
     ${filtersOn() ? '<button type="button" class="btn text" data-act="reset">Clear filters</button>' : ''}
     <span class="grow"></span>
     <button type="button" class="btn text" data-act="select-all">Select all</button>`;
 }
+
 
 function syncToolbar() {
   const summary = $('#toolbar details.filters summary');
@@ -979,6 +1118,7 @@ function syncToolbar() {
   if (filtersOn() && !reset) $('#toolbar .grow')?.insertAdjacentHTML('beforebegin', '<button type="button" class="btn text" data-act="reset">Clear filters</button>');
   if (!filtersOn() && reset) reset.remove();
 }
+
 
 function refreshList() {
   if (!S.base) return;
@@ -996,12 +1136,15 @@ function refreshList() {
   wall.querySelectorAll('.block, .dgroup, .empty').forEach((e) => e.remove());
   if (!n) {
     wall.style.height = 'auto';
-    wall.insertAdjacentHTML('beforeend', '<div class="empty"><p>Nothing matches.</p><button type="button" class="btn text" data-act="reset">Clear filters</button></div>');
+    wall.insertAdjacentHTML('beforeend', filtersOn()
+      ? '<div class="empty"><p>Nothing matches these filters.</p><button type="button" class="btn text" data-act="reset">Clear filters</button></div>'
+      : '<div class="empty"><p>No photos here yet.</p></div>');
   } else {
     relayout();
   }
   renderSelbar();
 }
+
 
 function renderSelbar() {
   const bar = $('#selbar');
@@ -1021,6 +1164,398 @@ function renderSelbar() {
   measureStickyBar();
 }
 
+
+function fmtPeriod(p) {
+  if (p.length === 10) return dateShort.format(new Date(`${p}T12:00`));
+  return `${monthName(p)} ${p.slice(0, 4)}`;
+}
+
+
+function paintCalendar() {
+  const pop = $('#calendar');
+  if (!pop) return;
+  const counts = new Map();
+  for (const it of S.items) if (it.ts) counts.set(ymd(it.ts), (counts.get(ymd(it.ts)) || 0) + 1);
+  const days = new Date(CAL.year, CAL.month + 1, 0).getDate();
+  const lead = (new Date(CAL.year, CAL.month, 1).getDay() + 6) % 7;
+  const selKey = S.f.period.length === 10 ? S.f.period : '';
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span class="cal-day pad" aria-hidden="true"></span>');
+  for (let d = 1; d <= days; d++) {
+    const key = `${CAL.year}-${pad2(CAL.month + 1)}-${pad2(d)}`;
+    const n = counts.get(key) || 0;
+    cells.push(`<button type="button" class="cal-day${n ? ' has' : ''}${key === selKey ? ' sel' : ''}" data-day="${key}"${n ? '' : ' disabled'} aria-label="${esc(fmtDayLong(key))}, ${blocksText(n)}">${d}</button>`);
+  }
+  const title = monthYear.format(new Date(CAL.year, CAL.month, 1));
+  pop.innerHTML = `
+    <div class="cal-head">
+      <button type="button" class="btn text" data-cal="-1" aria-label="Previous month">${icon('left')}</button>
+      <span class="cal-title">${esc(title)}</span>
+      <button type="button" class="btn text" data-cal="1" aria-label="Next month">${icon('right')}</button>
+    </div>
+    <div class="cal-week" aria-hidden="true">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((w) => `<span>${w}</span>`).join('')}</div>
+    <div class="cal-grid">${cells.join('')}</div>
+    <div class="cal-foot"><button type="button" class="btn text" data-day="">Any date</button></div>`;
+}
+
+/* Smart albums sit on the Library page. They are built from the library and never saved. */
+/* Prompts used more than once, grouped by how often they are used. */
+const FREQUENCY_BANDS = [[2, 4, '2 to 4 times'], [5, 9, '5 to 9 times'], [10, Infinity, '10 times or more']];
+
+function smartSectionsHTML() {
+  const plain = (groups) => groups.map((g) => tile(`#/smart/${g.key}`, g.items, g.title, `${blocksText(g.items.length)}`)).join('');
+  const checks = checkGroups();
+  const sources = sourceGroups();
+  const prompts = promptGroups();
+  return [
+    groupHTML('Checks', checks.length ? `<div class="tiles">${plain(checks)}</div>` : '<p class="muted">Nothing to check. Every block has its info.</p>'),
+    groupHTML('Sources', sources.length ? `<div class="tiles">${plain(sources)}</div>` : '<p class="muted">No uploaded blocks.</p>'),
+    ...FREQUENCY_BANDS.map(([lo, hi, label]) => {
+      const band = prompts.filter((g) => g.items.length >= lo && g.items.length <= hi);
+      return band.length ? groupHTML(`Used ${label}`, `<div class="tiles">${band.map((g) => tile(`#/smart/${g.key}`, g.items, g.title, blocksText(g.items.length))).join('')}</div>`) : '';
+    }),
+    prompts.length ? '' : groupHTML('Prompts', '<p class="muted">No prompt is used more than once.</p>'),
+  ].join('');
+}
+
+
+function openSmart() {
+  const group = [...promptGroups(), ...checkGroups(), ...sourceGroups()].find((x) => x.key === S.page.arg);
+  if (!group) {
+    toast('That smart album has no blocks now.');
+    location.hash = '#/smart';
+    return;
+  }
+  gallery(group.title, group.items, 'Smart album · not saved');
+}
+
+/* Cards keep their own proportion. The box is sized from the tallest card, so
+   the title below never sits under a card. */
+function wallHTML(base) {
+  return `<div class="stickybar" id="stickybar">
+      <div class="toolbar" id="toolbar">${toolbarHTML(base)}</div>
+      <div class="selbar" id="selbar" hidden></div>
+    </div>
+    <div class="wall${S.caps ? ' show-cap' : ''}${S.layout === 'grid' ? ' square' : ''}" id="wall" role="group" aria-label="Photos"></div>`;
+}
+
+
+function projectTilesHTML() {
+  const cards = [...S.takeout.projects]
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+    .map((p) => ({ p, items: S.items.filter((i) => i.projectId === p.id) }))
+    .filter((x) => x.items.length)
+    .map(({ p, items }) => tileLink(`#/project/${encodeURIComponent(p.id)}`,
+      `<div class="cover">${mosaicHTML(items)}${p.ts ? `<span class="stamp">${fmtDate(p.ts)}</span>` : ''}</div>`, p.name, blocksText(items.length)));
+  const orphans = S.items.filter((i) => !i.projectId);
+  if (orphans.length) cards.push(tile('#/project/_none', orphans, 'Not in a project', `${blocksText(orphans.length)}`));
+  return cards.join('');
+}
+
+
+function albumsHTML() {
+  const albums = S.albums.map((a) => tile(`#/album/${encodeURIComponent(a.id)}`,
+    a.ids.map((id) => S.byId.get(id)).filter(Boolean), a.name, `${blocksText(a.ids.length)}`)).join('');
+  const favs = S.items.filter(isFav);
+  const videos = S.items.filter((i) => i.isVideo);
+  const shortcuts = [
+    favs.length ? tile('#/favs', favs, 'Favourites', `${blocksText(favs.length)}`) : '',
+    videos.length ? tile('#/videos', videos, 'Videos', `${blocksText(videos.length)}`) : '',
+    albums,
+  ].join('');
+  const refresh = S.needsPerm
+    ? '<button type="button" class="btn" data-act="reconnect">Reconnect folder</button>'
+    : S.root ? '<button type="button" class="btn text" data-act="reconnect">Refresh</button>' : '';
+  return `${channelHead('Albums', `${S.albums.length} albums · ${S.takeout.projects.length} projects`,
+    `${refresh}<button type="button" class="btn solid" data-act="new-album">${icon('plus')}New album</button>`)}
+    <div class="page">
+      ${groupHTML('Shortcuts', shortcuts ? `<div class="tiles">${shortcuts}</div>` : '<p class="muted">No albums yet. Select blocks and choose Add to album.</p>')}
+      ${smartSectionsHTML()}
+    </div>`;
+}
+
+
+function projectsHTML() {
+  const tiles = projectTilesHTML();
+  return `${channelHead('Projects', blocksText(S.items.length) + ' in ' + S.takeout.projects.length + ' projects')}
+    <div class="page">${tiles ? `<div class="tiles tiles-lg">${tiles}</div>` : '<p class="empty">This export has no projects.</p>'}</div>`;
+}
+
+/* Collections nest: a parent holds its children, each level indented. */
+function collectionTreeHTML(p, items) {
+  const pid = encodeURIComponent(p.id);
+  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
+  const roots = cols.filter((c) => !c.parentId || !cols.some((x) => x.id === c.parentId));
+  const groups = roots.map((c) => {
+    return { c, its: items.filter((i) => i.collectionId === c.id), kids: cols.filter((k) => k.parentId === c.id).length };
+  });
+  const tiles = groups.map(({ c, its, kids }) => tile(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, its, c.name || 'Untitled',
+    `${blocksText(its.length)}${kids ? ` · ${kids} ${kids === 1 ? 'sub-collection' : 'sub-collections'}` : ''}`)).join('');
+  return roots.length ? groupHTML('Collections', `<div class="rail">${tiles}</div>`) : '';
+}
+
+
+function editsHTML(p) {
+  const tiles = S.takeout.stacks.map((st, i) => ({ st, i })).filter(({ st }) => st.projectId === p.id)
+    .map(({ st, i }) => {
+      const its = st.mediaIds.map((id) => S.byId.get(String(id))).filter(Boolean);
+      return its.length ? tile(`#/project/${encodeURIComponent(p.id)}/edit/${i}`, its, st.name || (st.ts ? `Edit · ${fmtDate(st.ts)}` : 'Edit stack'), blocksText(its.length)) : '';
+    }).join('');
+  return tiles ? groupHTML('Edits', `<div class="tiles">${tiles}</div>`) : '';
+}
+
+
+function overviewHTML(p, items) {
+  const html = collectionTreeHTML(p, items) + editsHTML(p);
+  return html ? `<div class="page overview">${html}</div>` : '';
+}
+
+
+/* The project sidebar: collections as rounded squares, edits as circles. Sub-collections are indented. */
+function projectNavHTML(p, kind, sid) {
+  const pid = encodeURIComponent(p.id);
+  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
+  const stacks = S.takeout.stacks.map((st, i) => ({ st, i })).filter(({ st }) => st.projectId === p.id);
+  const itemsOf = (st) => st.mediaIds.map((id) => S.byId.get(String(id))).filter(Boolean);
+  // an edit belongs to the collection of its primary photo
+  const colOf = (st) => { const first = S.byId.get(String(st.primaryId)) || itemsOf(st)[0]; return first ? first.collectionId || null : null; };
+  const current = kind === 'edit' ? stacks.find(({ i }) => String(i) === sid) : null;
+  // the root project shows every collection and edit; inside a collection, only its sub-collections and its own edits
+  const scope = kind === 'col' ? sid : current ? colOf(current.st) : null;
+  const depthOf = (c) => {
+    let d = 0, x = c;
+    while (x && x.parentId && d < 6) { x = cols.find((y) => y.id === x.parentId); if (!x) break; d++; }
+    return d;
+  };
+  const shownCols = scope ? cols.filter((c) => c.parentId === scope) : cols;
+  const shownEdits = scope ? stacks.filter(({ st }) => colOf(st) === scope) : stacks;
+  const row = (href, title, items, shape, on, depth = 0) => `<li><a class="pn-row" href="${href}" style="padding-left:${depth * 14}px"${on ? ' aria-current="page"' : ''}>`
+    + `<span class="pn-cover ${shape}">${items.length ? mosaicHTML(items) : ''}</span>`
+    + `<span class="pn-text"><span class="pn-title">${esc(title)}</span><span class="pn-n">${items.length} ${items.length === 1 ? 'block' : 'blocks'}</span></span></a></li>`;
+  const collections = shownCols.map((c) => row(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, c.name || 'Untitled',
+    S.items.filter((i) => i.collectionId === c.id), 'square', kind === 'col' && sid === c.id, scope ? 0 : depthOf(c))).join('');
+  const edits = shownEdits.map(({ st, i }) => row(`#/project/${pid}/edit/${i}`, st.name || (st.ts ? `Edit · ${fmtDate(st.ts)}` : 'Edit'),
+    itemsOf(st), 'round', kind === 'edit' && sid === String(i))).join('');
+  return `${collections ? `<h2 class="pnav-h">Collections</h2><ul>${collections}</ul>` : ''}${edits ? `<h2 class="pnav-h">Edits</h2><ul>${edits}</ul>` : ''}`;
+}
+
+
+function openProject() {
+  const [pid, kind = '', sid = ''] = S.page.arg.split('/');
+  const p = pid === '_none' ? { id: '_none', name: 'Not in a project' } : S.takeout.projects.find((x) => x.id === pid);
+  if (!p) {
+    toast('That project is not in this library.');
+    location.hash = '#/projects';
+    return;
+  }
+  const inProject = S.items.filter((i) => (p.id === '_none' ? !i.projectId : i.projectId === p.id));
+  let base = inProject, crumb = '', meta = '';
+  if (kind === 'col') {
+    const c = S.takeout.collections.find((x) => x.id === sid);
+    base = inProject.filter((i) => i.collectionId === sid);
+    crumb = c ? (c.name || 'Untitled') : '';
+    const subs = S.takeout.collections.filter((x) => x.parentId === sid).length;
+    meta = `Only photos filed directly here${subs ? ` · ${subs} ${subs === 1 ? 'sub-collection' : 'sub-collections'} below` : ''}`;
+  } else if (kind === 'edit') {
+    const st = S.takeout.stacks[Number(sid)];
+    base = st ? st.mediaIds.map((id) => S.byId.get(id)).filter(Boolean) : [];
+    crumb = st ? (st.name || 'Edit stack') : '';
+    meta = 'Edit stack';
+  }
+  const tabs = [['', 'All'], ['photo', 'Images'], ['video', 'Videos']]
+    .map(([v, l]) => `<button type="button" data-ptab="${v}" aria-pressed="${S.f.type === v}">${l}</button>`).join('');
+  S.base = base;
+  S.metaExtra = meta;
+  // no collections and no edits: no sidebar, the photos use the full width
+  const nav = projectNavHTML(p, kind, sid);
+  $('#view').innerHTML = `
+    <div class="proj${nav ? '' : ' solo'}">
+      ${nav ? `<aside class="pnav" aria-label="Project">${nav}</aside>` : ''}
+      <div class="pmain">
+        <header class="channel">
+          <nav class="crumbs" aria-label="Breadcrumb">
+            <a href="#/projects">Projects</a><span>/</span><a href="#/project/${encodeURIComponent(p.id)}">${esc(p.name)}</a>
+            ${kind === 'col' ? collectionTrail(p, sid) : crumb ? `<span>/</span><span>${esc(crumb)}</span>` : ''}
+          </nav>
+          <div class="channel-head">
+            <div>
+              <h1 class="channel-title">${esc(crumb || p.name)}</h1>
+              <p class="channel-meta" id="meta"></p>
+            </div>
+            <div class="channel-actions"><div class="seg" role="group" aria-label="Media">${tabs}</div></div>
+          </div>
+        </header>
+        ${kind === 'col' ? subCollectionsHTML(p, sid, inProject) : kind ? '' : overviewHTML(p, inProject)}
+        ${wallHTML(base)}
+      </div>
+    </div>`;
+  refreshList();
+}
+
+/* Sub-collections of the open collection, shown above its blocks. */
+function subCollectionsHTML(p, parentId, items) {
+  const pid = encodeURIComponent(p.id);
+  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
+  const kids = cols.filter((c) => c.parentId === parentId);
+  if (!kids.length) return '';
+  const groups = kids.map((c) => {
+    return { c, its: items.filter((i) => i.collectionId === c.id), sub: cols.filter((x) => x.parentId === c.id).length };
+  });
+  const tiles = groups.map(({ c, its, sub }) => tile(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, its, c.name || 'Untitled',
+    `${blocksText(its.length)}${sub ? ` · ${sub} ${sub === 1 ? 'sub-collection' : 'sub-collections'}` : ''}`)).join('');
+  return `<div class="page overview">${groupHTML('Sub-collections', `<div class="rail">${tiles}</div>`)}</div>`;
+}
+
+/* The path from the top collection down to this one, for the breadcrumb. */
+function collectionTrail(p, cid) {
+  const pid = encodeURIComponent(p.id);
+  const path = [];
+  let cur = S.takeout.collections.find((c) => c.id === cid);
+  for (let guard = 0; cur && guard < 50; guard++) {
+    path.unshift(cur);
+    cur = cur.parentId ? S.takeout.collections.find((c) => c.id === cur.parentId) : null;
+  }
+  return path.map((c, k) => {
+    const name = esc(c.name || 'Untitled');
+    const label = k === path.length - 1 ? `<span>${name}</span>` : `<a href="#/project/${pid}/col/${encodeURIComponent(c.id)}">${name}</a>`;
+    return `<span>/</span>${label}`;
+  }).join('');
+}
+
+
+/* ======== ACTIONS: clicks, keys, selection, dialogs, feedback ======== */
+
+
+function pressOne(group, el) {
+  group.forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+}
+
+
+function progress(label, n, total) {
+  const p = $('#progress');
+  p.hidden = false;
+  if (n <= 1 || !progressT0) { progressT0 = performance.now(); progressDecile = -1; }
+  const secs = n > 1 && total ? Math.round(((performance.now() - progressT0) / n) * (total - n) / 1000) : 0;
+  const left = secs >= 3 ? ` · about ${secs < 90 ? `${secs} s` : `${Math.round(secs / 60)} min`} left` : '';
+  const pct = total ? Math.round((n / total) * 100) : 0;
+  p.innerHTML = `<div aria-hidden="true"><div class="pl"><span>${esc(label)}</span>${total ? `<span>${n.toLocaleString()} / ${total.toLocaleString()}${left}</span>` : ''}</div>${total ? `<div class="pb"><i style="width:${pct}%"></i></div>` : ''}</div>`;
+  const decile = total ? Math.floor((n / total) * 10) : -1;
+  if (decile !== progressDecile) { progressDecile = decile; $('#live').textContent = total ? `${label}, ${pct} percent` : label; }
+}
+
+
+function toast(msg, action) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ''}`;
+  showPop(t);
+  if (action) t.querySelector('button').onclick = () => { action.fn(); hidePop(t); };
+  clearTimeout(toastT);
+  toastT = setTimeout(() => hidePop(t), action ? 6000 : 2600);
+}
+
+
+function dialog({ title, html = '', fields = [], actions }) {
+  const d = $('#dialog');
+  actions = actions || [{ label: 'Cancel', value: '' }, { label: 'OK', value: 'ok', solid: true }];
+  return new Promise((resolve) => {
+    d.innerHTML = `<form method="dialog" class="dbody">
+      <h2 id="dialog-title">${esc(title)}</h2>${html}
+      ${fields.map(fieldHTML).join('')}
+      <div class="dact">${actions.map((a) => `<button class="btn${a.solid ? ' solid' : a.danger ? ' danger' : ' text'}" value="${esc(a.value)}">${esc(a.label)}</button>`).join('')}</div>
+    </form>`;
+    const form = d.querySelector('form');
+    d.addEventListener('close', () => resolve({ action: d.returnValue, data: Object.fromEntries(new FormData(form)) }), { once: true });
+    d.showModal();
+    (form.querySelector('input,select') || form.querySelector('.solid') || form.querySelector('.dact .btn:not(.danger)'))?.focus();
+  });
+}
+
+
+async function askText(title, label) {
+  const r = await dialog({ title, fields: [{ name: 'v', label, value: '' }], actions: [{ label: 'Cancel', value: '' }, { label: 'Save', value: 'ok', solid: true }] });
+  return r.action === 'ok' ? (r.data.v || '').trim() || null : null;
+}
+
+
+async function addToAlbum(ids) {
+  const r = await dialog({
+    title: 'Add to album',
+    fields: [
+      { name: 'album', label: 'Album', type: 'select', options: [['', 'New album…'], ...S.albums.map((a) => [a.id, a.name])] },
+      { name: 'name', label: 'New album name', value: '' },
+    ],
+    actions: [{ label: 'Cancel', value: '' }, { label: 'Add', value: 'ok', solid: true }],
+  });
+  if (r.action !== 'ok') return null;
+  let album = S.albums.find((a) => a.id === r.data.album);
+  if (!album) {
+    const name = (r.data.name || '').trim();
+    if (!name) return null;
+    album = { id: uid(), name, ids: [] };
+    S.albums.push(album);
+  }
+  album.ids = uniq([...album.ids, ...ids]);
+  await saveAlbums();
+  toast(`Added to ${album.name}`);
+  return album;
+}
+
+
+function openMenu() {
+  $('#dialog').innerHTML = `<div class="dbody">
+    <h2 id="dialog-title">Data and help</h2>
+    <ul class="menu">
+      <li><button type="button" data-menu="keys">Keyboard shortcuts</button></li>
+    </ul>
+  </div>`;
+  $('#dialog').showModal();
+}
+
+
+function openKeys() {
+  return dialog({
+    title: 'Keyboard shortcuts',
+    html: `<dl class="keys">
+      <dt>/</dt><dd>Search</dd>
+      <dt>← →</dt><dd>Previous and next block</dd>
+      <dt>F</dt><dd>Favourite (viewer)</dd>
+      <dt>I</dt><dd>Details (viewer)</dd>
+      <dt>Z</dt><dd>Actual size (viewer)</dd>
+      <dt>Ctrl/⌘ A</dt><dd>Select all shown</dd>
+      <dt>Esc</dt><dd>Clear selection</dd>
+    </dl>`,
+    actions: [{ label: 'Done', value: '', solid: true }],
+  });
+}
+
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+
+function applyTheme() {
+  const t = themePref();
+  document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+  const btn = document.querySelector('[data-act="theme"]');
+  if (btn) btn.title = btn.getAttribute('aria-label') + `: ${t}`;
+}
+
+
+function cycleTheme() {
+  const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
+  try { localStorage.setItem('flow-theme', next); } catch {}
+  applyTheme();
+  toast(`Theme: ${next}`);
+}
+
+
 function toggleSel(id, on = !S.sel.has(id)) {
   if (on) S.sel.add(id); else S.sel.delete(id);
   const el = $(`.block[data-id="${CSS.escape(id)}"]`);
@@ -1031,26 +1566,6 @@ function toggleSel(id, on = !S.sel.has(id)) {
   renderSelbar();
 }
 
-/* Touch: press and hold a photo to select it; a normal tap still opens it. */
-let pressT = 0, pressedSel = false;
-document.addEventListener('pointerdown', (e) => {
-  const block = e.pointerType === 'touch' && e.target.closest?.('#wall .block');
-  if (!block) return;
-  pressedSel = false;
-  pressT = setTimeout(() => {
-    pressedSel = true;
-    toggleSel(block.dataset.id);
-    repaintSelection();
-    if (navigator.vibrate) navigator.vibrate(12);
-  }, 500);
-});
-['pointerup', 'pointercancel', 'pointermove'].forEach((t) => document.addEventListener(t, () => clearTimeout(pressT), { passive: true }));
-document.addEventListener('click', (e) => {
-  if (!pressedSel) return;
-  pressedSel = false;
-  e.preventDefault();
-  e.stopPropagation();
-}, true);
 
 function repaintSelection() {
   for (const el of LAY.mounted.values()) {
@@ -1060,6 +1575,7 @@ function repaintSelection() {
   }
   renderSelbar();
 }
+
 
 async function bulk(act) {
   const ids = [...S.sel];
@@ -1084,13 +1600,298 @@ async function bulk(act) {
   }
 }
 
-const curId = () => V.ids[V.i];
+
+async function deleteItems(ids) {
+  const r = await dialog({
+    title: ids.length === 1 ? 'Delete this block?' : `Delete ${blocksText(ids.length)}?`,
+    html: '<p>This removes the file from disk. There is no trash for this.</p>',
+    actions: [{ label: 'Cancel', value: '' }, { label: 'Delete', value: 'ok', danger: true }],
+  });
+  if (r.action !== 'ok') return false;
+  if (!S.root) {
+    toast('This browser cannot delete files from the folder.');
+    return false;
+  }
+  let perm = 'denied';
+  try { perm = await S.root.requestPermission({ mode: 'readwrite' }); } catch {}
+  if (perm !== 'granted') { toast('Write access was not granted'); return false; }
+
+  const gone = new Set();
+  for (const id of ids) {
+    const it = S.byId.get(id);
+    if (!it) continue;
+    try {
+      const dir = await dirOf(it);
+      await dir.removeEntry(it.file);
+      await dir.removeEntry(`${it.id}_metadata.json`).catch(() => {});
+      gone.add(id);
+    } catch {}
+  }
+  S.items = S.items.filter((i) => !gone.has(i.id));
+  gone.forEach((id) => {
+    S.byId.delete(id); S.files.delete(id); S.sel.delete(id);
+    S.user.delete(id); DB.del('user', id);
+  });
+  S.albums.forEach((a) => { a.ids = a.ids.filter((x) => !gone.has(x)); });
+  await Promise.all([saveAlbums(), DB.put('meta', 'index', S.items)]);
+  toast(`Deleted ${gone.size}`);
+  return gone.size > 0;
+}
+
+
+async function newAlbum() {
+  const name = await askText('New album', 'Album name');
+  if (!name) return;
+  S.albums.push({ id: uid(), name, ids: [] });
+  await saveAlbums();
+  render();
+}
+
+
+async function deleteAlbum(id) {
+  const r = await dialog({
+    title: 'Delete this album?',
+    html: '<p>The blocks stay in your library. Only the album goes.</p>',
+    actions: [{ label: 'Cancel', value: '' }, { label: 'Delete', value: 'ok', danger: true }],
+  });
+  if (r.action !== 'ok') return;
+  S.albums = S.albums.filter((a) => a.id !== id);
+  await saveAlbums();
+  location.hash = '#/albums';
+}
+
+
+function setSelectionFromEvent(e, id) {
+  if (S.sel.size || e.shiftKey || e.metaKey || e.ctrlKey) { toggleSel(id); return true; }
+  return false;
+}
+
+
+function onClick(e) {
+  const t = e.target;
+  let el;
+  if ((el = t.closest('[data-menu]'))) {
+    $('#dialog').close();
+    return runMenu(el.dataset.menu);
+  }
+  if ((el = t.closest('[data-jump]'))) return openViewer(el.dataset.jump, V.side[el.dataset.kind] || [el.dataset.jump]);
+  if ((el = t.closest('[data-strip]'))) {
+    V.i = V.ids.indexOf(el.dataset.strip);
+    paintViewer();
+    return loadViewerMedia();
+  }
+  if ((el = t.closest('[data-ptab]'))) {
+    S.f.type = el.dataset.ptab;
+    pressOne($$('[data-ptab]'), el);
+    return refreshList();
+  }
+  if ((el = t.closest('#viewer [data-v]'))) return viewerAct(el.dataset.v);
+  if ((el = t.closest('[data-expand]'))) {
+    const p = el.previousElementSibling;
+    p.classList.toggle('expanded');
+    el.textContent = p.classList.contains('expanded') ? 'Show less' : 'Show more';
+    return;
+  }
+  if ((el = t.closest('[data-bulk]'))) return bulk(el.dataset.bulk);
+  if ((el = t.closest('[data-pick]'))) return toggleSel(el.dataset.pick);
+  if ((el = t.closest('[data-open]'))) {
+    const id = el.dataset.open;
+    if (setSelectionFromEvent(e, id)) return;
+    return openViewer(id, S.lastList);
+  }
+  const option = t.closest('details.filters [data-sort], details.filters [data-zoom], details.filters [data-layout], details.filters [data-cap]');
+  if (option) option.closest('details').removeAttribute('open');
+  if ((el = t.closest('[data-cap]'))) { S.caps = el.dataset.cap === '1'; $('#wall')?.classList.toggle('show-cap', S.caps); pressOne($$('[data-cap]'), el); return relayout(); }
+  if ((el = t.closest('[data-layout]'))) {
+    S.layout = el.dataset.layout;
+    S.size = PRESETS[S.layout][S.zoom];
+    $('#wall')?.classList.toggle('square', S.layout === 'grid');
+    pressOne($$('[data-layout]'), el);
+    return relayout();
+  }
+  if ((el = t.closest('[data-zoom]'))) {
+    S.zoom = Number(el.dataset.zoom);
+    S.size = PRESETS[S.layout][S.zoom];
+    pressOne($$('[data-zoom]'), el);
+    return relayout();
+  }
+  if ((el = t.closest('[data-sort]'))) {
+    S.sort = el.dataset.sort;
+    pressOne($$('[data-sort]'), el);
+    return refreshList();
+  }
+  if ((el = t.closest('[data-act="calendar"]'))) return openCalendar(el);
+  if ((el = t.closest('[data-act]'))) return runAct(el.dataset.act, el.dataset);
+}
+
+
+function onChange(e) {
+  const t = e.target;
+  if (t.dataset.f) {
+    t.closest('details')?.removeAttribute('open');
+    S.f[t.dataset.f] = t.value;
+    return refreshList();
+  }
+}
+
+
+function onSearch(e) {
+  S.q = e.target.value.trim().toLowerCase();
+  refreshList();
+}
+
+/* Arrow keys move focus to the nearest photo in that direction on the wall. */
+function moveWallFocus(dir) {
+  const cur = document.activeElement?.closest?.('#wall .block');
+  const blocks = [...document.querySelectorAll('#wall .block')];
+  if (!blocks.length) return;
+  if (!cur) return blocks[0].querySelector('.open').focus();
+  const c = cur.getBoundingClientRect();
+  const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const b of blocks) {
+    if (b === cur) continue;
+    const r = b.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
+    const along = dir === 'right' ? dx : dir === 'left' ? -dx : dir === 'down' ? dy : -dy;
+    if (along <= 1) continue;
+    const across = dir === 'right' || dir === 'left' ? Math.abs(dy) : Math.abs(dx);
+    const score = along + across * 2;
+    if (score < bestScore) { bestScore = score; best = b; }
+  }
+  if (best) { best.querySelector('.open').focus(); best.scrollIntoView({ block: 'nearest' }); }
+}
+
+
+/* The page one level up, or null at the top. */
+function parentRoute() {
+  const { name, arg } = S.page;
+  if (name === 'project') {
+    const [pid, kind] = arg.split('/');
+    return kind ? `#/project/${encodeURIComponent(pid)}` : '#/projects';
+  }
+  if (name === 'album' || name === 'smart' || name === 'prompt' || name === 'favs' || name === 'videos') return '#/albums';
+  return null;
+}
+
+function onKey(e) {
+  if (e.target.id === 'q' && e.key === 'Escape') { e.target.value = ''; onSearch({ target: e.target }); return; }
+  if ($('#dialog').open) return;
+  if ($('#viewer').open) return onViewerKey(e);
+  if (e.target.closest && e.target.closest('input,textarea,select')) {
+    if (e.key === 'Escape') e.target.blur();
+    return;
+  }
+  if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
+  const arrows = { ArrowRight: 'right', ArrowLeft: 'left', ArrowDown: 'down', ArrowUp: 'up' };
+  if (arrows[e.key] && document.activeElement?.closest?.('#wall')) { e.preventDefault(); return moveWallFocus(arrows[e.key]); }
+  if (e.key === '?') { openKeys(); return; }
+  if (e.key === 'Escape' && S.sel.size) { S.sel.clear(); repaintSelection(); return; }
+  if (e.key === 'Escape' || e.key === 'Backspace') {
+    const up = parentRoute();
+    if (up) { e.preventDefault(); location.hash = up; }
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && S.list.length) {
+    e.preventDefault();
+    S.list.forEach((i) => S.sel.add(i.id));
+    repaintSelection();
+  }
+}
+
+
+function runAct(act, ds) {
+  switch (act) {
+    case 'pick': return pickFolder();
+    case 'theme': return cycleTheme();
+    case 'reconnect': return reconnect();
+    case 'menu': return openMenu();
+    case 'select-all':
+      if (!S.list.length) return;
+      S.list.forEach((i) => S.sel.add(i.id));
+      return repaintSelection();
+    case 'reset':
+      S.f = { ...FILTER0 };
+      S.q = '';
+      $('#q').value = '';
+      return render();
+    case 'new-album': return newAlbum();
+    case 'delete-album': return deleteAlbum(ds.id);
+    default: return undefined;
+  }
+}
+
+
+async function runMenu(v) {
+  if (v === 'keys') return openKeys();
+}
+
+/* Drop a folder onto the intro page. Needs the File System Access drag API (Chromium). */
+async function onDrop(e) {
+  const intro = $('#intro');
+  if (!intro) return;
+  e.preventDefault();
+  intro.classList.remove('dropping');
+  const item = [...(e.dataTransfer?.items || [])].find((i) => i.kind === 'file');
+  if (!item || !item.getAsFileSystemHandle) return toast('Dropping a folder needs Chrome or Edge. Use Choose folder instead.');
+  const handle = await item.getAsFileSystemHandle();
+  if (!handle || handle.kind !== 'directory') return toast('Drop a folder, not a file.');
+  S.root = handle;
+  await DB.put('handles', 'root', handle);
+  return scan(walk(handle));
+}
+
+
+function openCalendar(anchor) {
+  let pop = $('#calendar');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'calendar';
+    pop.className = 'calendar';
+    pop.setAttribute('popover', 'auto');
+    if (!hasPopover) pop.hidden = true;
+    pop.addEventListener('click', onCalendarClick);
+    document.body.appendChild(pop);
+  }
+  const newest = S.items.reduce((m, i) => Math.max(m, i.ts || 0), 0);
+  const shown = S.f.period ? new Date(`${S.f.period.length === 10 ? S.f.period : `${S.f.period}-01`}T12:00`) : new Date(newest || Date.now());
+  CAL.year = shown.getFullYear();
+  CAL.month = shown.getMonth();
+  paintCalendar();
+  const r = anchor.getBoundingClientRect();
+  pop.style.top = R(r.bottom + 8);
+  pop.style.left = R(Math.max(12, Math.min(r.left, window.innerWidth - 300)));
+  showPop(pop);
+}
+
+
+function hideCalendar() {
+  const pop = $('#calendar');
+  if (pop) hidePop(pop);
+}
+
+
+function onCalendarClick(e) {
+  const t = e.target.closest('[data-cal], [data-day]');
+  if (!t) return;
+  if (t.dataset.cal !== undefined) {
+    const dt = new Date(CAL.year, CAL.month + Number(t.dataset.cal), 1);
+    CAL.year = dt.getFullYear();
+    CAL.month = dt.getMonth();
+    return paintCalendar();
+  }
+  S.f.period = t.dataset.day || '';
+  hideCalendar();
+  const btn = $('#datebtn');
+  if (btn) btn.textContent = dateLabel();
+  refreshList();
+}
+
+
+/* ======== VIEWER: the full-screen photo view ======== */
 
 
 function closeViewer() { $('#viewer').close(); }
-
-
-
 
 
 async function viewerAct(a) {
@@ -1140,6 +1941,7 @@ async function viewerAct(a) {
   }
 }
 
+
 async function copyImage(it) {
   if (it.isVideo) return toast('Videos cannot be copied as images');
   const f = await fileOf(it);
@@ -1154,515 +1956,6 @@ async function copyImage(it) {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
     toast('Image copied');
   } catch { toast('The browser blocked copying the image'); }
-}
-
-async function deleteItems(ids) {
-  const r = await dialog({
-    title: ids.length === 1 ? 'Delete this block?' : `Delete ${blocksText(ids.length)}?`,
-    html: '<p>This removes the file from disk. There is no trash for this.</p>',
-    actions: [{ label: 'Cancel', value: '' }, { label: 'Delete', value: 'ok', danger: true }],
-  });
-  if (r.action !== 'ok') return false;
-  if (!S.root) {
-    toast('This browser cannot delete files from the folder.');
-    return false;
-  }
-  let perm = 'denied';
-  try { perm = await S.root.requestPermission({ mode: 'readwrite' }); } catch {}
-  if (perm !== 'granted') { toast('Write access was not granted'); return false; }
-
-  const gone = new Set();
-  for (const id of ids) {
-    const it = S.byId.get(id);
-    if (!it) continue;
-    try {
-      const dir = await dirOf(it);
-      await dir.removeEntry(it.file);
-      await dir.removeEntry(`${it.id}_metadata.json`).catch(() => {});
-      gone.add(id);
-    } catch {}
-  }
-  S.items = S.items.filter((i) => !gone.has(i.id));
-  gone.forEach((id) => {
-    S.byId.delete(id); S.files.delete(id); S.sel.delete(id);
-    S.user.delete(id); DB.del('user', id);
-  });
-  S.albums.forEach((a) => { a.ids = a.ids.filter((x) => !gone.has(x)); });
-  await Promise.all([saveAlbums(), DB.put('meta', 'index', S.items)]);
-  toast(`Deleted ${gone.size}`);
-  return gone.size > 0;
-}
-
-async function newAlbum() {
-  const name = await askText('New album', 'Album name');
-  if (!name) return;
-  S.albums.push({ id: uid(), name, ids: [] });
-  await saveAlbums();
-  render();
-}
-
-async function deleteAlbum(id) {
-  const r = await dialog({
-    title: 'Delete this album?',
-    html: '<p>The blocks stay in your library. Only the album goes.</p>',
-    actions: [{ label: 'Cancel', value: '' }, { label: 'Delete', value: 'ok', danger: true }],
-  });
-  if (r.action !== 'ok') return;
-  S.albums = S.albums.filter((a) => a.id !== id);
-  await saveAlbums();
-  location.hash = '#/albums';
-}
-
-function setSelectionFromEvent(e, id) {
-  if (S.sel.size || e.shiftKey || e.metaKey || e.ctrlKey) { toggleSel(id); return true; }
-  return false;
-}
-
-function onClick(e) {
-  const t = e.target;
-  let el;
-  if ((el = t.closest('[data-menu]'))) {
-    $('#dialog').close();
-    return runMenu(el.dataset.menu);
-  }
-  if ((el = t.closest('[data-jump]'))) return openViewer(el.dataset.jump, V.side[el.dataset.kind] || [el.dataset.jump]);
-  if ((el = t.closest('[data-strip]'))) {
-    V.i = V.ids.indexOf(el.dataset.strip);
-    paintViewer();
-    return loadViewerMedia();
-  }
-  if ((el = t.closest('[data-ptab]'))) {
-    S.f.type = el.dataset.ptab;
-    pressOne($$('[data-ptab]'), el);
-    return refreshList();
-  }
-  if ((el = t.closest('#viewer [data-v]'))) return viewerAct(el.dataset.v);
-  if ((el = t.closest('[data-expand]'))) {
-    const p = el.previousElementSibling;
-    p.classList.toggle('expanded');
-    el.textContent = p.classList.contains('expanded') ? 'Show less' : 'Show more';
-    return;
-  }
-  if ((el = t.closest('[data-bulk]'))) return bulk(el.dataset.bulk);
-  if ((el = t.closest('[data-pick]'))) return toggleSel(el.dataset.pick);
-  if ((el = t.closest('[data-open]'))) {
-    const id = el.dataset.open;
-    if (setSelectionFromEvent(e, id)) return;
-    return openViewer(id, S.lastList);
-  }
-  if ((el = t.closest('[data-zoom]'))) {
-    S.zoom = Number(el.dataset.zoom);
-    S.size = PRESETS[S.layout][S.zoom];
-    pressOne($$('[data-zoom]'), el);
-    return relayout();
-  }
-  if ((el = t.closest('[data-sort]'))) {
-    S.sort = el.dataset.sort;
-    pressOne($$('[data-sort]'), el);
-    return refreshList();
-  }
-  if ((el = t.closest('[data-act="calendar"]'))) return openCalendar(el);
-  if ((el = t.closest('[data-act]'))) return runAct(el.dataset.act, el.dataset);
-}
-
-function onChange(e) {
-  const t = e.target;
-  if (t.dataset.f) {
-    S.f[t.dataset.f] = t.value;
-    return refreshList();
-  }
-}
-
-
-
-function onSearch(e) {
-  S.q = e.target.value.trim().toLowerCase();
-  refreshList();
-}
-
-/* Arrow keys move focus to the nearest photo in that direction on the wall. */
-function moveWallFocus(dir) {
-  const cur = document.activeElement?.closest?.('#wall .block');
-  const blocks = [...document.querySelectorAll('#wall .block')];
-  if (!blocks.length) return;
-  if (!cur) return blocks[0].querySelector('.open').focus();
-  const c = cur.getBoundingClientRect();
-  const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
-  let best = null, bestScore = Infinity;
-  for (const b of blocks) {
-    if (b === cur) continue;
-    const r = b.getBoundingClientRect();
-    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
-    const along = dir === 'right' ? dx : dir === 'left' ? -dx : dir === 'down' ? dy : -dy;
-    if (along <= 1) continue;
-    const across = dir === 'right' || dir === 'left' ? Math.abs(dy) : Math.abs(dx);
-    const score = along + across * 2;
-    if (score < bestScore) { bestScore = score; best = b; }
-  }
-  if (best) { best.querySelector('.open').focus(); best.scrollIntoView({ block: 'nearest' }); }
-}
-
-function onKey(e) {
-  if (e.target.id === 'q' && e.key === 'Escape') { e.target.value = ''; onSearch({ target: e.target }); return; }
-  if ($('#dialog').open) return;
-  if ($('#viewer').open) return onViewerKey(e);
-  if (e.target.closest && e.target.closest('input,textarea,select')) {
-    if (e.key === 'Escape') e.target.blur();
-    return;
-  }
-  if (e.key === '/') { e.preventDefault(); $('#q').focus(); return; }
-  const arrows = { ArrowRight: 'right', ArrowLeft: 'left', ArrowDown: 'down', ArrowUp: 'up' };
-  if (arrows[e.key] && document.activeElement?.closest?.('#wall')) { e.preventDefault(); return moveWallFocus(arrows[e.key]); }
-  if (e.key === '?') { openKeys(); return; }
-  if (e.key === 'Escape' && S.sel.size) { S.sel.clear(); repaintSelection(); return; }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && S.list.length) {
-    e.preventDefault();
-    S.list.forEach((i) => S.sel.add(i.id));
-    repaintSelection();
-  }
-}
-
-
-function runAct(act, ds) {
-  switch (act) {
-    case 'pick': return pickFolder();
-    case 'theme': return cycleTheme();
-    case 'reconnect': return reconnect();
-    case 'menu': return openMenu();
-    case 'select-all':
-      if (!S.list.length) return;
-      S.list.forEach((i) => S.sel.add(i.id));
-      return repaintSelection();
-    case 'reset':
-      S.f = { ...FILTER0 };
-      S.q = '';
-      $('#q').value = '';
-      return render();
-    case 'new-album': return newAlbum();
-    case 'delete-album': return deleteAlbum(ds.id);
-    default: return undefined;
-  }
-}
-
-async function runMenu(v) {
-  if (v === 'keys') return openKeys();
-}
-
-/* Drop a folder onto the intro page. Needs the File System Access drag API (Chromium). */
-async function onDrop(e) {
-  const intro = $('#intro');
-  if (!intro) return;
-  e.preventDefault();
-  intro.classList.remove('dropping');
-  const item = [...(e.dataTransfer?.items || [])].find((i) => i.kind === 'file');
-  if (!item || !item.getAsFileSystemHandle) return toast('Dropping a folder needs Chrome or Edge. Use Choose folder instead.');
-  const handle = await item.getAsFileSystemHandle();
-  if (!handle || handle.kind !== 'directory') return toast('Drop a folder, not a file.');
-  S.root = handle;
-  await DB.put('handles', 'root', handle);
-  return scan(walk(handle));
-}
-
-function bindEvents() {
-  document.addEventListener('click', onClick);
-  document.addEventListener('change', onChange);
-  document.addEventListener('keydown', onKey);
-  $('#q').addEventListener('input', debounce(onSearch, 150));
-  $('#fileFallback').addEventListener('change', onFallback);
-  const vw = $('#viewer');
-  vw.addEventListener('close', () => {
-    if (V.url) { URL.revokeObjectURL(V.url); V.url = null; }
-  });
-  let touchX = null;
-  vw.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
-  vw.addEventListener('touchend', (e) => {
-    if (touchX == null) return;
-    const dx = e.changedTouches[0].clientX - touchX;
-    touchX = null;
-    if (Math.abs(dx) > 60) move(dx < 0 ? 1 : -1);
-  }, { passive: true });
-  document.addEventListener('dragover', (e) => {
-    const intro = $('#intro');
-    if (!intro) return;
-    e.preventDefault();
-    intro.classList.add('dropping');
-  });
-  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('#intro')?.classList.remove('dropping'); });
-  document.addEventListener('drop', onDrop);
-  window.addEventListener('hashchange', route);
-  window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', debounce(() => { if (S.base) relayout(); }, 150));
-}
-
-const CAL = { year: 0, month: 0 };
-const pad2 = (n) => String(n).padStart(2, '0');
-
-function fmtPeriod(p) {
-  if (p.length === 10) return new Date(`${p}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-  return `${monthName(p)} ${p.slice(0, 4)}`;
-}
-const dateLabel = () => (S.f.period ? fmtPeriod(S.f.period) : 'Any date');
-const dayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-const dayLabels = new Map();
-const fmtDayLong = (key) => {
-  if (!dayLabels.has(key)) dayLabels.set(key, dayLong.format(new Date(`${key}T12:00`)));
-  return dayLabels.get(key);
-};
-
-function openCalendar(anchor) {
-  let pop = $('#calendar');
-  if (!pop) {
-    pop = document.createElement('div');
-    pop.id = 'calendar';
-    pop.className = 'calendar';
-    pop.setAttribute('popover', 'auto');
-    if (!hasPopover) pop.hidden = true;
-    pop.addEventListener('click', onCalendarClick);
-    document.body.appendChild(pop);
-  }
-  const newest = S.items.reduce((m, i) => Math.max(m, i.ts || 0), 0);
-  const shown = S.f.period ? new Date(`${S.f.period.length === 10 ? S.f.period : `${S.f.period}-01`}T12:00`) : new Date(newest || Date.now());
-  CAL.year = shown.getFullYear();
-  CAL.month = shown.getMonth();
-  paintCalendar();
-  const r = anchor.getBoundingClientRect();
-  pop.style.top = R(r.bottom + 8);
-  pop.style.left = R(Math.max(12, Math.min(r.left, window.innerWidth - 300)));
-  showPop(pop);
-}
-
-function hideCalendar() {
-  const pop = $('#calendar');
-  if (pop) hidePop(pop);
-}
-
-function paintCalendar() {
-  const pop = $('#calendar');
-  if (!pop) return;
-  const counts = new Map();
-  for (const it of S.items) if (it.ts) counts.set(ymd(it.ts), (counts.get(ymd(it.ts)) || 0) + 1);
-  const days = new Date(CAL.year, CAL.month + 1, 0).getDate();
-  const lead = (new Date(CAL.year, CAL.month, 1).getDay() + 6) % 7;
-  const selKey = S.f.period.length === 10 ? S.f.period : '';
-  const cells = [];
-  for (let i = 0; i < lead; i++) cells.push('<span class="cal-day pad" aria-hidden="true"></span>');
-  for (let d = 1; d <= days; d++) {
-    const key = `${CAL.year}-${pad2(CAL.month + 1)}-${pad2(d)}`;
-    const n = counts.get(key) || 0;
-    cells.push(`<button type="button" class="cal-day${n ? ' has' : ''}${key === selKey ? ' sel' : ''}" data-day="${key}"${n ? '' : ' disabled'} aria-label="${esc(fmtDayLong(key))}, ${blocksText(n)}">${d}</button>`);
-  }
-  const title = new Date(CAL.year, CAL.month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  pop.innerHTML = `
-    <div class="cal-head">
-      <button type="button" class="btn text" data-cal="-1" aria-label="Previous month">${icon('left')}</button>
-      <span class="cal-title">${esc(title)}</span>
-      <button type="button" class="btn text" data-cal="1" aria-label="Next month">${icon('right')}</button>
-    </div>
-    <div class="cal-week" aria-hidden="true">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((w) => `<span>${w}</span>`).join('')}</div>
-    <div class="cal-grid">${cells.join('')}</div>
-    <div class="cal-foot"><button type="button" class="btn text" data-day="">Any date</button></div>`;
-}
-
-function onCalendarClick(e) {
-  const t = e.target.closest('[data-cal], [data-day]');
-  if (!t) return;
-  if (t.dataset.cal !== undefined) {
-    const dt = new Date(CAL.year, CAL.month + Number(t.dataset.cal), 1);
-    CAL.year = dt.getFullYear();
-    CAL.month = dt.getMonth();
-    return paintCalendar();
-  }
-  S.f.period = t.dataset.day || '';
-  hideCalendar();
-  const btn = $('#datebtn');
-  if (btn) btn.textContent = dateLabel();
-  refreshList();
-}
-
-
-const normPrompt = (p) => (p || '').trim().toLowerCase().replace(/\s+/g, ' ');
-
-function promptPeers(it) {
-  const k = normPrompt(it.prompt);
-  if (!k) return [];
-  return (peerIndexFor().get(k) || []).filter((o) => o.id !== it.id);
-}
-
-/* Smart albums are rebuilt from the library on every visit and never saved. */
-
-async function probeVideos() {
-  await mapLimit(S.items.filter((it) => it.isVideo && !it.width), 3, async (it) => {
-    const f = await fileOf(it);
-    if (!f) return;
-    const d = await probeVideo(f).catch(() => null);
-    if (d) learnSize(it, d.w, d.h);
-  });
-}
-
-function probeVideo(f) {
-  return useVideo(f, 2500, (v, ok, fail) => {
-    v.preload = 'metadata';
-    v.onloadedmetadata = () => (v.videoWidth ? ok({ w: v.videoWidth, h: v.videoHeight }) : fail(new Error('no size')));
-  });
-}
-
-let saveT = 0;
-function saveIndexSoon() {
-  clearTimeout(saveT);
-  saveT = setTimeout(() => DB.put('meta', 'index', S.items), 1500);
-}
-
-let relT = 0;
-function relayoutSoon() {
-  clearTimeout(relT);
-  relT = setTimeout(() => { if (S.base) relayout(); }, 500);
-}
-
-/* A video's real size, learned from its thumbnail when the index had none. */
-function learnSize(it, w, h) {
-  it.width = w;
-  it.height = h;
-  derive(it);
-  saveIndexSoon();
-  relayoutSoon();
-}
-
-function promptGroups() {
-  const visible = S.items;
-  const byPrompt = new Map();
-  for (const it of visible) {
-    const k = normPrompt(it.prompt);
-    if (!k) continue;
-    if (!byPrompt.has(k)) byPrompt.set(k, []);
-    byPrompt.get(k).push(it);
-  }
-  return [...byPrompt]
-    .filter(([, xs]) => xs.length > 1)
-    .sort((a, b) => b[1].length - a[1].length)
-    .map(([k, xs]) => ({ key: `p:${k}`, title: xs[0].prompt.trim().slice(0, 90), items: xs }));
-}
-
-const FOLDERS = [
-  { key: 'f:2-4', title: '2–4 blocks', test: (n) => n >= 2 && n <= 4 },
-  { key: 'f:5-9', title: '5–9 blocks', test: (n) => n >= 5 && n <= 9 },
-  { key: 'f:10-19', title: '10–19 blocks', test: (n) => n >= 10 && n <= 19 },
-  { key: 'f:20+', title: '20 or more', test: (n) => n >= 20 },
-];
-
-function checkGroups() {
-  const visible = S.items;
-  return [
-    { key: 'incomplete', title: 'Incomplete', items: visible.filter((i) => !i.hasInfo || !i.prompt || !i.projectId) },
-    { key: 'nodims', title: 'No dimensions', items: visible.filter((i) => !i.width) },
-  ].filter((g) => g.items.length);
-}
-
-
-/* Smart albums sit on the Library page. They are built from the library and never saved. */
-function smartSectionsHTML() {
-  const plain = (groups) => groups.map((g) => tile(`#/smart/${g.key}`, g.items, g.title, `${blocksText(g.items.length)}`)).join('');
-  const checks = checkGroups();
-  const sources = sourceGroups();
-  const prompts = promptGroups();
-  const folders = FOLDERS.map((f) => {
-    const inside = prompts.filter((p) => f.test(p.items.length));
-    return { ...f, prompts: inside, blocks: inside.reduce((n, p) => n + p.items.length, 0) };
-  }).filter((f) => f.prompts.length);
-  return [
-    groupHTML('Checks', checks.length ? `<div class="tiles">${plain(checks)}</div>` : '<p class="muted">Nothing to check. Every block has its info.</p>'),
-    groupHTML('Sources', sources.length ? `<div class="tiles">${plain(sources)}</div>` : '<p class="muted">No uploaded blocks.</p>'),
-    groupHTML('Repeated prompts', folders.length
-      ? `<div class="tiles">${folders.map((f) => stackTile(`#/smart/${f.key}`, f.prompts.flatMap((p) => p.items), f.title, `${f.prompts.length} prompts · ${blocksText(f.blocks)}`)).join('')}</div>`
-      : '<p class="muted">No prompt is used more than once.</p>'),
-  ].join('');
-}
-
-function folderPageHTML(key) {
-  const f = FOLDERS.find((x) => x.key === key);
-  if (!f) return albumsHTML();
-  const prompts = promptGroups().filter((p) => f.test(p.items.length));
-  const meta = `${prompts.length} prompts, each used by ${f.title.replace(' blocks', '')} blocks`;
-  return `${channelHead(f.title, esc(meta), '<a class="btn text" href="#/albums">Back to albums</a>')}
-    <div class="page"><div class="tiles">${prompts.map((p) => stackTile(`#/smart/${encodeURIComponent(p.key)}`, p.items, p.title, `${blocksText(p.items.length)}`)).join('')}</div></div>`;
-}
-
-
-function openSmart() {
-  const group = [...promptGroups(), ...checkGroups(), ...sourceGroups()].find((x) => x.key === S.page.arg);
-  if (!group) {
-    toast('That smart album has no blocks now.');
-    location.hash = '#/smart';
-    return;
-  }
-  gallery(group.title, group.items, 'Smart album · not saved');
-}
-
-
-
-
-
-
-
-
-/* 'exact' when the files are identical, 'similar' when the pictures look the same, else null. */
-
-/* Candidates share the prompt and the pixel size. Anything else is not a duplicate. */
-
-
-
-
-
-
-function sourceGroups() {
-  const visible = S.items;
-  return [{ key: 'uploaded', title: 'Uploaded', items: visible.filter((i) => i.source === 'uploaded') }]
-    .filter((g) => g.items.length);
-}
-
-const channelHead = (title, meta, actions = '', metaId = '') => `
-    <header class="channel">
-      <div class="channel-head">
-        <div>
-          <h1 class="channel-title">${esc(title)}</h1>
-          <p class="channel-meta"${metaId ? ` id="${metaId}"` : ''}>${meta}</p>
-        </div>
-        <div class="channel-actions">${actions}</div>
-      </div>
-    </header>`;
-
-const groupHTML = (title, body) => `<section class="group"><h2 class="group-title">${esc(title)}</h2>${body}</section>`;
-
-const tileLink = (href, inner, title, meta) => `<a class="tile" href="${href}">${inner}<span class="tile-name">${esc(title)}</span><span class="tile-meta">${esc(meta)}</span></a>`;
-const tile = (href, items, title, meta) => tileLink(href, mosaicHTML(items), title, meta);
-
-/* Cards keep their own proportion. The box is sized from the tallest card, so
-   the title below never sits under a card. */
-function stackTile(href, items, title, meta) {
-  const ratios = [0, 1, 2].map((k) => (items[k] ? items[k].ratio : 4 / 3));
-  const minR = Math.min(...ratios);
-  const layers = ratios.map((r, k) => {
-    const it = items[k];
-    const cell = it ? `<div class="cell" data-cell="${esc(it.id)}"><img alt=""></div>` : '<div class="cell"></div>';
-    return `<div class="layer l${k}" style="--r:${r.toFixed(4)}">${cell}</div>`;
-  }).join('');
-  return tileLink(href, `<div class="stack" style="--ar:${minR.toFixed(4)}">${layers}</div>`, title, meta);
-}
-
-
-
-
-
-
-
-
-
-
-function wallHTML(base) {
-  return `<div class="stickybar" id="stickybar">
-      <div class="toolbar" id="toolbar">${toolbarHTML(base)}</div>
-      <div class="selbar" id="selbar" hidden></div>
-    </div>
-    <div class="wall" id="wall" role="group" aria-label="Photos"></div>`;
 }
 
 
@@ -1680,151 +1973,20 @@ function viewerShell() {
 }
 
 
-
-
-function projectTilesHTML() {
-  const cards = [...S.takeout.projects]
-    .sort((a, b) => (b.ts || 0) - (a.ts || 0))
-    .map((p) => ({ p, items: S.items.filter((i) => i.projectId === p.id) }))
-    .filter((x) => x.items.length)
-    .map(({ p, items }) => tileLink(`#/project/${encodeURIComponent(p.id)}`,
-      `<div class="cover">${mosaicHTML(items)}${p.ts ? `<span class="stamp">${fmtDate(p.ts)}</span>` : ''}</div>`, p.name, blocksText(items.length)));
-  const orphans = S.items.filter((i) => !i.projectId);
-  if (orphans.length) cards.push(tile('#/project/_none', orphans, 'Not in a project', `${blocksText(orphans.length)}`));
-  return cards.join('');
-}
-
-function albumsHTML() {
-  const albums = S.albums.map((a) => tile(`#/album/${encodeURIComponent(a.id)}`,
-    a.ids.map((id) => S.byId.get(id)).filter(Boolean), a.name, `${blocksText(a.ids.length)}`)).join('');
-  const favs = S.items.filter(isFav);
-  const videos = S.items.filter((i) => i.isVideo);
-  const shortcuts = [
-    favs.length ? tile('#/favs', favs, 'Favourites', `${blocksText(favs.length)}`) : '',
-    videos.length ? tile('#/videos', videos, 'Videos', `${blocksText(videos.length)}`) : '',
-    albums,
-  ].join('');
-  const refresh = S.needsPerm
-    ? '<button type="button" class="btn" data-act="reconnect">Reconnect folder</button>'
-    : S.root ? '<button type="button" class="btn text" data-act="reconnect">Refresh</button>' : '';
-  return `${channelHead('Albums', `${S.albums.length} albums · ${S.takeout.projects.length} projects`,
-    `${refresh}<button type="button" class="btn solid" data-act="new-album">${icon('plus')}New album</button>`)}
-    <div class="page">
-      ${groupHTML('Shortcuts', shortcuts ? `<div class="tiles">${shortcuts}</div>` : '<p class="muted">No albums yet. Select blocks and choose Add to album.</p>')}
-      ${smartSectionsHTML()}
-    </div>`;
-}
-
-function projectsHTML() {
-  const tiles = projectTilesHTML();
-  return `${channelHead('Projects', blocksText(S.items.length) + ' in ' + S.takeout.projects.length + ' projects')}
-    <div class="page">${tiles ? `<div class="tiles tiles-lg">${tiles}</div>` : '<p class="empty">This export has no projects.</p>'}</div>`;
-}
-
-/* Collections nest: a parent holds its children, each level indented. */
-function collectionTreeHTML(p, items) {
-  const pid = encodeURIComponent(p.id);
-  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
-  const roots = cols.filter((c) => !c.parentId || !cols.some((x) => x.id === c.parentId));
-  const groups = roots.map((c) => {
-    return { c, its: items.filter((i) => i.collectionId === c.id), kids: cols.filter((k) => k.parentId === c.id).length };
-  });
-  const tiles = groups.map(({ c, its, kids }) => tile(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, its, c.name || 'Untitled',
-    `${blocksText(its.length)}${kids ? ` · ${kids} ${kids === 1 ? 'sub-collection' : 'sub-collections'}` : ''}`)).join('');
-  return roots.length ? groupHTML('Collections', `<div class="rail">${tiles}</div>`) : '';
-}
-
-function overviewHTML(p, items) {
-  const html = collectionTreeHTML(p, items);
-  return html ? `<div class="page overview">${html}</div>` : '';
-}
-
-function projectNavHTML(p, kind, sid, items) {
-  const pid = encodeURIComponent(p.id);
-  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
-  const count = (cid) => items.filter((i) => i.collectionId === cid).length;
-  const link = (href, label, n, on) => `<a href="${href}"${on ? ' aria-current="page"' : ''}><span>${esc(label)}</span><span class="pn-n">${n}</span></a>`;
-  const tree = (parent, depth) => cols
-    .filter((c) => c.parentId === parent || (!parent && !cols.some((x) => x.id === c.parentId)))
-    .map((c) => `<li style="padding-left:${depth * 0.75}rem">${link(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, c.name || 'Untitled', count(c.id), kind === 'col' && sid === c.id)}</li>`
-      + (depth < 6 ? tree(c.id, depth + 1) : ''))
-    .join('');
-  const stacks = S.takeout.stacks
-    .map((st, i) => ({ st, i }))
-    .filter(({ st }) => st.projectId === p.id)
-    .map(({ st, i }) => `<li>${link(`#/project/${pid}/edit/${i}`, st.name || (st.ts ? `Edit · ${fmtDate(st.ts)}` : 'Edit stack'), st.mediaIds.length, kind === 'edit' && sid === String(i))}</li>`)
-    .join('');
-  return `<h2 class="pnav-h">Project</h2>
-    <ul>${link(`#/project/${pid}`, 'All blocks', items.length, !kind)}</ul>
-    ${tree('', 0) ? `<h2 class="pnav-h">Collections</h2><ul>${tree('', 0)}</ul>` : ''}
-    ${stacks ? `<h2 class="pnav-h">Edits</h2><ul>${stacks}</ul>` : ''}`;
-}
-
-function openProject() {
-  const [pid, kind = '', sid = ''] = S.page.arg.split('/');
-  const p = pid === '_none' ? { id: '_none', name: 'Not in a project' } : S.takeout.projects.find((x) => x.id === pid);
-  if (!p) {
-    toast('That project is not in this library.');
-    location.hash = '#/projects';
-    return;
-  }
-  const inProject = S.items.filter((i) => (p.id === '_none' ? !i.projectId : i.projectId === p.id));
-  let base = inProject, crumb = '', meta = '';
-  if (kind === 'col') {
-    const c = S.takeout.collections.find((x) => x.id === sid);
-    base = inProject.filter((i) => i.collectionId === sid);
-    crumb = c ? (c.name || 'Untitled') : '';
-    const subs = S.takeout.collections.filter((x) => x.parentId === sid).length;
-    meta = `Only photos filed directly here${subs ? ` · ${subs} ${subs === 1 ? 'sub-collection' : 'sub-collections'} below` : ''}`;
-  } else if (kind === 'edit') {
-    const st = S.takeout.stacks[Number(sid)];
-    base = st ? st.mediaIds.map((id) => S.byId.get(id)).filter(Boolean) : [];
-    crumb = st ? (st.name || 'Edit stack') : '';
-    meta = 'Edit stack';
-  }
-  const tabs = [['', 'All'], ['photo', 'Images'], ['video', 'Videos']]
-    .map(([v, l]) => `<button type="button" data-ptab="${v}" aria-pressed="${S.f.type === v}">${l}</button>`).join('');
-  S.base = base;
-  S.metaExtra = meta;
-  $('#view').innerHTML = `
-    <div class="proj">
-      <aside class="pnav" aria-label="Project">${projectNavHTML(p, kind, sid, inProject)}</aside>
-      <div class="pmain">
-        <header class="channel">
-          <nav class="crumbs" aria-label="Breadcrumb">
-            <a href="#/projects">Projects</a><span>/</span><a href="#/project/${encodeURIComponent(p.id)}">${esc(p.name)}</a>
-            ${kind === 'col' ? collectionTrail(p, sid) : crumb ? `<span>/</span><span>${esc(crumb)}</span>` : ''}
-          </nav>
-          <div class="channel-head">
-            <div>
-              <h1 class="channel-title">${esc(crumb || p.name)}</h1>
-              <p class="channel-meta" id="meta"></p>
-            </div>
-            <div class="channel-actions"><div class="seg" role="group" aria-label="Media">${tabs}</div></div>
-          </div>
-        </header>
-        ${kind === 'col' ? subCollectionsHTML(p, sid, inProject) : kind ? '' : overviewHTML(p, inProject)}
-        ${wallHTML(base)}
-      </div>
-    </div>`;
-  refreshList();
-}
-
 function paintViewer() {
   const it = S.byId.get(curId());
   if (!it) return closeViewer();
   const d = $('#viewer');
   const fav = isFav(it), side = d.classList.contains('side-open');
-  const b = (v, label, ic, extra = '', pressed) => `<button type="button" class="btn text${extra}" data-v="${v}" title="${label}" aria-label="${label}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${icon(ic)}<span class="lbl">${label}</span></button>`;
   const project = S.takeout.projects.find((p) => p.id === it.projectId);
   $('#vtop').innerHTML = [
-    b('close', 'Close', 'close'),
+    actionButton('close', 'Close', 'close'),
     `<span class="vcount">${project ? `<span class="muted">${esc(project.name)}</span> · ` : ''}${V.i + 1} of ${V.ids.length}</span>`,
-    b('fav', fav ? 'Unfavourite' : 'Favourite', 'star', fav ? ' on' : '', fav),
-    b('info', 'Details', 'info', '', side),
-    ...(matchMedia('(min-width: 761px)').matches
-      ? [b('album', 'Add to album', 'plus'), b('zoom', V.zoom ? 'Fit' : 'Actual size', 'expand', '', V.zoom),
-         b('copy', 'Copy image', 'copy'), b('download', 'Download', 'download'), b('delete', 'Delete', 'trash', ' danger')]
+    actionButton('fav', fav ? 'Unfavourite' : 'Favourite', 'star', fav ? ' on' : '', fav),
+    actionButton('info', 'Details', 'info', '', side),
+    ...(matchMedia(BP.desktop).matches
+      ? [actionButton('album', 'Add to album', 'plus'), actionButton('zoom', V.zoom ? 'Fit' : 'Actual size', 'expand', '', V.zoom),
+         actionButton('copy', 'Copy image', 'copy'), actionButton('download', 'Download', 'download'), actionButton('delete', 'Delete', 'trash', ' danger')]
       : []),
   ].join('');
   $('.vnav.prev').disabled = V.i === 0;
@@ -1838,6 +2000,7 @@ function paintViewer() {
   }
   paintStrip();
 }
+
 
 function paintStrip() {
   const strip = $('#vstrip');
@@ -1854,6 +2017,7 @@ function paintStrip() {
   strip.querySelectorAll('.strip-item').forEach((btn) => btn.classList.toggle('on', btn.dataset.strip === curId()));
   strip.querySelector('.on')?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
 }
+
 
 async function loadViewerMedia() {
   const it = S.byId.get(curId());
@@ -1894,64 +2058,31 @@ function prefetchNear() {
 }
 
 
-/* Duplicates are checked when asked for, and each block's answer is kept. */
-
-const vopt = (v, label, ic, extra = '') => `<button type="button" class="btn${extra}" data-v="${v}">${icon(ic)}${label}</button>`;
-
 function sideHTML(it, peers) {
   const u = U(it.id);
   const albums = S.albums.filter((a) => a.ids.includes(it.id));
   const source = it.source ? it.source[0].toUpperCase() + it.source.slice(1) : '—';
-  const mini = (o, kind) => `<button type="button" class="cell mini" data-cell="${esc(o.id)}" data-jump="${esc(o.id)}" data-kind="${kind}" style="width:${R(Math.min(160, Math.max(56, 96 * o.ratio)))};height:${R(96)}" aria-label="Open ${esc(o.file)}"><img alt=""></button>`;
+  const peer = (o) => `<button type="button" class="cell peer" data-cell="${esc(o.id)}" data-jump="${esc(o.id)}" data-kind="same" aria-label="Open ${esc(o.file)}"><img alt=""></button>`;
   const section = (title, body, open = true) => `<details class="vsec"${open ? ' open' : ''}><summary>${esc(title)}</summary><div class="vsec-body">${body}</div></details>`;
   const prompt = it.prompt
-    ? `<p class="vprompt" data-clamp>${esc(it.prompt)}</p><button type="button" class="btn text small" data-expand>Show more</button>`
+    ? `<p class="vprompt" data-clamp>${esc(it.prompt)}</p><button type="button" class="btn small" data-expand>Show more</button>`
     : '<p class="muted small">No prompt in the info file.</p>';
   return `
     <div class="vopts">${[vopt('album', 'Add to album', 'plus'), vopt('zoom', V.zoom ? 'Fit' : 'Actual size', 'expand'),
       vopt('copy', 'Copy image', 'copy'), vopt('download', 'Download', 'download'), vopt('delete', 'Delete', 'trash', ' danger')].join('')}</div>
-    ${section('Prompt', `${prompt}<div class="vactions"><button type="button" class="btn text" data-v="copy-prompt"${it.prompt ? '' : ' disabled'}>Copy prompt</button></div>`)}
+    ${section('Prompt', `${prompt}<div class="vactions"><button type="button" class="btn" data-v="copy-prompt"${it.prompt ? '' : ' disabled'}>Copy prompt</button></div>`)}
     ${section('Details', `<dl class="kv">
-        <dt>Date</dt><dd>${esc(it.ts ? new Date(it.ts).toLocaleString() : 'No date')}</dd>
+        <dt>Date</dt><dd>${esc(it.ts ? new Date(it.ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'No date')}</dd>
         <dt>Source</dt><dd>${esc(source)}</dd>
-        <dt>Model</dt><dd>${esc(it.model || '—')}</dd>
+        <dt>Model</dt><dd>${esc(modelName(it.model) || '—')}</dd>
         <dt>Size</dt><dd>${[it.width ? `${it.width} × ${it.height}` : '—', fmtBytes(it.size)].filter(Boolean).join(' · ')}</dd>
         <dt>Project</dt><dd>${esc(it.project || '—')}</dd>
         <dt>File</dt><dd class="mono">${esc(it.file)}</dd>
-      </dl><div class="vactions"><button type="button" class="btn text" data-v="open-image">Open image</button><button type="button" class="btn text" data-v="open-json"${S.infos[it.id] ? '' : ' disabled'}>Open info JSON</button></div>`)}
-    ${it.prompt ? section(`Same prompt · ${peers.length}`, peers.length ? `<div class="strip">${peers.map((o) => mini(o, 'same')).join('')}</div>` : '<p class="muted small">No other photos with this prompt.</p>', true) : ''}
+      </dl><div class="vactions"><button type="button" class="btn" data-v="open-image">Open image</button><button type="button" class="btn" data-v="open-json"${S.infos[it.id] ? '' : ' disabled'}>Open info JSON</button></div>`)}
+    ${it.prompt ? section(`Same prompt · ${peers.length}`, peers.length ? `<div class="peers">${peers.map((o) => peer(o)).join('')}</div>` : '<p class="muted small">No other photos with this prompt.</p>', true) : ''}
     ${albums.length ? section('Albums', `<div class="chips">${albums.map((a) => `<span class="chip">${esc(a.name)}</span>`).join('')}</div>`, false) : ''}`;
 }
 
-/* Sub-collections of the open collection, shown above its blocks. */
-function subCollectionsHTML(p, parentId, items) {
-  const pid = encodeURIComponent(p.id);
-  const cols = S.takeout.collections.filter((c) => c.projectId === p.id);
-  const kids = cols.filter((c) => c.parentId === parentId);
-  if (!kids.length) return '';
-  const groups = kids.map((c) => {
-    return { c, its: items.filter((i) => i.collectionId === c.id), sub: cols.filter((x) => x.parentId === c.id).length };
-  });
-  const tiles = groups.map(({ c, its, sub }) => tile(`#/project/${pid}/col/${encodeURIComponent(c.id)}`, its, c.name || 'Untitled',
-    `${blocksText(its.length)}${sub ? ` · ${sub} ${sub === 1 ? 'sub-collection' : 'sub-collections'}` : ''}`)).join('');
-  return `<div class="page overview">${groupHTML('Sub-collections', `<div class="rail">${tiles}</div>`)}</div>`;
-}
-
-/* The path from the top collection down to this one, for the breadcrumb. */
-function collectionTrail(p, cid) {
-  const pid = encodeURIComponent(p.id);
-  const path = [];
-  let cur = S.takeout.collections.find((c) => c.id === cid);
-  for (let guard = 0; cur && guard < 50; guard++) {
-    path.unshift(cur);
-    cur = cur.parentId ? S.takeout.collections.find((c) => c.id === cur.parentId) : null;
-  }
-  return path.map((c, k) => {
-    const name = esc(c.name || 'Untitled');
-    const label = k === path.length - 1 ? `<span>${name}</span>` : `<a href="#/project/${pid}/col/${encodeURIComponent(c.id)}">${name}</a>`;
-    return `<span>/</span>${label}`;
-  }).join('');
-}
 
 function openViewer(id, ids) {
   V.ids = ids && ids.includes(id) ? ids : [id];
@@ -1961,7 +2092,7 @@ function openViewer(id, ids) {
   if (!d.open) {
     d.innerHTML = viewerShell();
     d.tabIndex = -1;
-    d.classList.toggle('side-open', window.matchMedia('(min-width: 761px)').matches);
+    d.classList.toggle('side-open', window.matchMedia(BP.desktop).matches);
     d.showModal();
   }
   paintViewer();
@@ -1975,6 +2106,7 @@ function keepViewerFocus() {
   if (!v.contains(document.activeElement)) v.focus();
 }
 
+
 function move(d) {
   const i = Math.min(V.ids.length - 1, Math.max(0, V.i + d));
   if (i === V.i) return;
@@ -1984,6 +2116,7 @@ function move(d) {
   keepViewerFocus();
 }
 
+
 function onViewerKey(e) {
   const keys = {
     ArrowRight: () => move(1), ArrowLeft: () => move(-1),
@@ -1991,6 +2124,41 @@ function onViewerKey(e) {
   };
   const fn = keys[e.key];
   if (fn) { e.preventDefault(); fn(); }
+}
+
+
+/* ======== BOOT: event wiring and start-up ======== */
+
+
+function bindEvents() {
+  document.addEventListener('click', onClick);
+  document.addEventListener('change', onChange);
+  document.addEventListener('keydown', onKey);
+  $('#q').addEventListener('input', debounce(onSearch, 150));
+  $('#fileFallback').addEventListener('change', onFallback);
+  const vw = $('#viewer');
+  vw.addEventListener('close', () => {
+    if (V.url) { URL.revokeObjectURL(V.url); V.url = null; }
+  });
+  let touchX = null;
+  vw.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+  vw.addEventListener('touchend', (e) => {
+    if (touchX == null) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    touchX = null;
+    if (Math.abs(dx) > 60) move(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  document.addEventListener('dragover', (e) => {
+    const intro = $('#intro');
+    if (!intro) return;
+    e.preventDefault();
+    intro.classList.add('dropping');
+  });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('#intro')?.classList.remove('dropping'); });
+  document.addEventListener('drop', onDrop);
+  window.addEventListener('hashchange', route);
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', debounce(() => { if (S.base) relayout(); }, 150));
 }
 
 
@@ -2022,8 +2190,5 @@ async function boot() {
   else probeVideos();
 }
 
-$$('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
-applyTheme();
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); });
 
 boot().catch((err) => console.error(err));

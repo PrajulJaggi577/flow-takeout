@@ -2,55 +2,116 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <title>flow — Takeout viewer, runs locally</title>
-    <meta name="description" content="Browse your Google Flow Takeout photos in your browser. Nothing uploads." />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
+    <meta
+      name="description"
+      content="Browse your Google Flow Takeout photos in your browser. Nothing uploads."
+    />
+    <meta
+      name="theme-color"
+      content="#ffffff"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#121212"
+      media="(prefers-color-scheme: dark)"
+    />
     <meta property="og:title" content="flow" />
-    <meta property="og:description" content="Browse your Google Flow Takeout photos in your browser. Nothing uploads." />
+    <meta
+      property="og:description"
+      content="Browse your Google Flow Takeout photos in your browser. Nothing uploads."
+    />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="og.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href="favicon.png" type="image/png" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'"
+    />
     <link rel="stylesheet" href="css/app.css" />
   </head>
   <body>
-    <noscript><p class="noscript">flow runs entirely in your browser, so it needs JavaScript turned on.</p></noscript>
+    <noscript
+      ><p class="noscript">
+        flow runs entirely in your browser, so it needs JavaScript turned on.
+      </p></noscript
+    >
     <a class="skip" href="#main">Skip to content</a>
 
     <header class="top">
       <a class="wordmark" href="#/projects">flow</a>
       <nav class="sections" aria-label="Sections">
-        <a href="#/projects" data-nav="projects"><span data-icon="projects"></span>Projects</a>
-        <a href="#/albums" data-nav="albums"><span data-icon="albums"></span>Albums</a>
-        <a href="#/photos" data-nav="photos"><span data-icon="photos"></span>All photos</a>
+        <a href="#/projects" data-nav="projects"
+          ><span data-icon="projects"></span>Projects</a
+        >
+        <a href="#/albums" data-nav="albums"
+          ><span data-icon="albums"></span>Albums</a
+        >
+        <a href="#/photos" data-nav="photos"
+          ><span data-icon="photos"></span>All photos</a
+        >
       </nav>
       <label class="search">
         <span class="sr-only">Search prompts and file names</span>
         <span class="search-ico" data-icon="search"></span>
-        <input id="q" type="search" placeholder="Search" aria-label="Search prompts and filenames" autocomplete="off" disabled />
+        <input
+          id="q"
+          type="search"
+          placeholder="Search"
+          aria-label="Search prompts and filenames"
+          autocomplete="off"
+          disabled
+        />
       </label>
       <div class="top-actions">
-        <button class="btn" type="button" data-act="pick" title="Choose folder" aria-label="Choose folder"><span data-icon="folder"></span><span class="lbl">Folder</span></button>
-        <button class="btn" type="button" data-act="theme" aria-label="Theme"><span data-icon="theme"></span></button>
-        <button class="btn" type="button" data-act="menu" aria-label="Menu"><span data-icon="more"></span><span class="lbl">Menu</span></button>
+        <button
+          class="btn"
+          type="button"
+          data-act="pick"
+          title="Choose folder"
+          aria-label="Choose folder"
+        >
+          <span data-icon="folder"></span><span class="lbl">Folder</span>
+        </button>
+        <button class="btn" type="button" data-act="theme" aria-label="Theme">
+          <span data-icon="theme"></span>
+        </button>
+        <button class="btn" type="button" data-act="menu" aria-label="Menu">
+          <span data-icon="more"></span><span class="lbl">Menu</span>
+        </button>
       </div>
     </header>
 
     <main id="main" class="main" tabindex="-1"><div id="view"></div></main>
 
     <nav class="bottombar" aria-label="Sections">
-      <a href="#/projects" data-nav="projects"><span data-icon="projects"></span>Projects</a>
-      <a href="#/albums" data-nav="albums"><span data-icon="albums"></span>Albums</a>
-      <a href="#/photos" data-nav="photos"><span data-icon="photos"></span>All photos</a>
+      <a href="#/projects" data-nav="projects"
+        ><span data-icon="projects"></span>Projects</a
+      >
+      <a href="#/albums" data-nav="albums"
+        ><span data-icon="albums"></span>Albums</a
+      >
+      <a href="#/photos" data-nav="photos"
+        ><span data-icon="photos"></span>All photos</a
+      >
     </nav>
 
     <dialog id="viewer" class="viewer" aria-label="Block viewer"></dialog>
     <dialog id="dialog" class="dialog" aria-labelledby="dialog-title"></dialog>
-    <div id="progress" class="progress" role="status" hidden></div>
-    <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
+    <div id="progress" class="progress" hidden></div>
+    <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+    <div
+      id="toast"
+      class="toast"
+      popover="manual"
+      role="status"
+      aria-live="polite"
+    ></div>
 
     <input type="file" id="fileFallback" webkitdirectory multiple hidden />
     <script src="js/app.js"></script>
