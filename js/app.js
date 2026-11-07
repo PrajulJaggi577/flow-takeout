@@ -177,8 +177,7 @@ const S = {
   f: { ...FILTER0 },
   sel: new Set(),
   list: [],
-  lastList: [],
-  noticeShown: false
+  lastList: []
 }
 const V = { ids: [], i: 0, url: null, zoom: false, token: null }
 const LAY = { blocks: [], bands: new Map(), mounted: new Map(), height: 0 }
@@ -2152,19 +2151,12 @@ function progress (label, n, total) {
   }
 }
 
-function toast (msg, action) {
+function toast (msg) {
   const t = $('#toast')
-  t.innerHTML = `<span>${esc(msg)}</span>${
-    action ? `<button type="button">${esc(action.label)}</button>` : ''
-  }`
+  t.innerHTML = `<span>${esc(msg)}</span>`
   showPop(t)
-  if (action)
-    t.querySelector('button').onclick = () => {
-      action.fn()
-      hidePop(t)
-    }
   clearTimeout(toastT)
-  toastT = setTimeout(() => hidePop(t), action ? 6000 : 2600)
+  toastT = setTimeout(() => hidePop(t), 2600)
 }
 
 function dialog ({ title, html = '', fields = [], actions }) {
