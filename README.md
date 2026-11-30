@@ -57,8 +57,6 @@ assets/
   js/app.js              all behaviour, no framework, no build step
   fonts/                 Google Sans (SIL Open Font License) and its licence
   icons/                 PNG icons for home screens and older browsers
-docs/
-  DESIGN.md              motion and design notes
 README.md, LICENSE
 .editorconfig, .gitattributes, .gitignore
 ```
