@@ -1,0 +1,14 @@
+# macOS and Windows
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# tooling and test output
+node_modules/
+.jury/
+*.log

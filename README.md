@@ -39,3 +39,28 @@ Press `?` for keyboard shortcuts.
 
 - Duplicates are checked on demand, from the Smart albums page or from a photo's panel. Identical files are matched exactly. Different pictures are compared by a small fingerprint.
 - The first load of a large library takes a while. Thumbnails are made as you scroll and kept for next time.
+
+## Look
+
+The interface follows the layout of Google Flow: black canvas, icon rail (click the panel button at the bottom to expand it), pill search, rounded tiles with the prompt as a caption band, and a vertical View card. It uses the open-source Google Sans typeface (SIL Open Font License) from `assets/fonts/`. It does not use any Google or Flow logos. Photos are not grouped by day by default; turn on View → Group by day to get the dated sections.
+
+## Project structure
+
+```
+index.html               the app shell (GitHub Pages serves it from the root)
+404.html                 page for unknown addresses
+favicon.svg              browser tab icon
+manifest.webmanifest     lets the app be installed
+robots.txt, sitemap.xml  for search engines
+assets/
+  css/app.css            all styles
+  js/app.js              all behaviour, no framework, no build step
+  fonts/                 Google Sans (SIL Open Font License) and its licence
+  icons/                 PNG icons for home screens and older browsers
+docs/
+  DESIGN.md              motion and design notes
+README.md, LICENSE
+.editorconfig, .gitattributes, .gitignore
+```
+
+There is no build step: open `index.html` through any static file server (for example `python3 -m http.server`) and it runs.
