@@ -1,184 +1,144 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
-    />
-    <title>flow: Google Flow Takeout viewer, runs locally</title>
-    <meta
-      name="description"
-      content="Browse your Google Flow Takeout photos in your browser. Nothing uploads."
-    />
-    <meta
-      name="theme-color"
-      content="#000000"
-      media="(prefers-color-scheme: light)"
-    />
-    <meta
-      name="theme-color"
-      content="#000000"
-      media="(prefers-color-scheme: dark)"
-    />
-    <meta name="color-scheme" content="dark" />
-    <meta name="referrer" content="no-referrer" />
-    <meta name="apple-mobile-web-app-title" content="flow" />
-    <meta property="og:title" content="flow" />
-    <meta
-      property="og:description"
-      content="Browse your Google Flow Takeout photos in your browser. Nothing uploads."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://prajuljaggi577.github.io/flow-takeout/" />
-    <meta name="twitter:card" content="summary" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'"
-    />
-    <link rel="canonical" href="https://prajuljaggi577.github.io/flow-takeout/" />
-    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32" type="image/png" />
-    <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="preload" href="assets/fonts/google-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="assets/fonts/google-sans-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin />
-    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "flow", "alternateName": "flow: Google Flow Takeout viewer", "description": "Browse your Google Flow Takeout photos in your browser. Nothing is uploaded; everything is read on your device.", "url": "https://prajuljaggi577.github.io/flow-takeout/", "applicationCategory": "MultimediaApplication", "operatingSystem": "Any, in a web browser", "browserRequirements": "A current browser. Folder access works best in Chrome and Edge.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
-    <link rel="stylesheet" href="assets/css/app.css" />
-  </head>
-  <body>
-    <noscript
-      ><p class="noscript">
-        flow runs entirely in your browser, so it needs JavaScript turned on.
-      </p></noscript
-    >
-    <a class="skip" href="#main">Skip to content</a>
 
-    <header class="top">
-      <div class="top-left">
-        <a class="wordmark" href="#/projects" aria-label="flow, home"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="9" height="9" rx="3"/><rect x="13" y="2" width="9" height="9" rx="3" opacity=".55"/><rect x="2" y="13" width="9" height="9" rx="3" opacity=".55"/><rect x="13" y="13" width="9" height="9" rx="3"/></svg>flow</a>
-        <a class="home-btn" href="#/projects" aria-label="Home" title="Home"
-          ><span data-icon="home"></span></a
-        >
-        <span class="ptitle" id="ptitle"></span>
-        <button
-          class="icon-btn kebab"
-          type="button"
-          data-act="menu"
-          aria-label="More options for the project"
-          title="More options"
-        >
-          <span data-icon="more-v"></span>
-        </button>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>flow: Google Flow Takeout viewer, runs locally</title>
+  <meta name="description" content="Browse your Google Flow Takeout photos in your browser. Nothing uploads." />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="apple-mobile-web-app-title" content="flow" />
+  <meta property="og:title" content="flow" />
+  <meta property="og:description" content="Browse your Google Flow Takeout photos in your browser. Nothing uploads." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://prajuljaggi577.github.io/flow-takeout/" />
+  <meta name="twitter:card" content="summary" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'" />
+  <link rel="canonical" href="https://prajuljaggi577.github.io/flow-takeout/" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="preload" href="assets/fonts/google-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/fonts/google-sans-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <script
+    type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "flow", "alternateName": "flow: Google Flow Takeout viewer", "description": "Browse your Google Flow Takeout photos in your browser. Nothing is uploaded; everything is read on your device.", "url": "https://prajuljaggi577.github.io/flow-takeout/", "applicationCategory": "MultimediaApplication", "operatingSystem": "Any, in a web browser", "browserRequirements": "A current browser. Folder access works best in Chrome and Edge.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+  <link rel="stylesheet" href="assets/css/app.css" />
+</head>
+
+<body>
+  <noscript>
+    <p class="noscript">
+      flow runs entirely in your browser, so it needs JavaScript turned on.
+    </p>
+  </noscript>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="top-left">
+      <a class="wordmark" href="#/projects" aria-label="flow, home"><svg class="mark" width="22" height="22"
+          viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="9" height="9" rx="3" />
+          <rect x="13" y="2" width="9" height="9" rx="3" opacity=".55" />
+          <rect x="2" y="13" width="9" height="9" rx="3" opacity=".55" />
+          <rect x="13" y="13" width="9" height="9" rx="3" />
+        </svg>flow</a>
+      <a class="home-btn" href="#/projects" aria-label="Home" title="Home"><span data-icon="home"></span></a>
+      <span class="ptitle" id="ptitle"></span>
+      <button class="icon-btn kebab" type="button" data-act="menu" aria-label="More options for the project"
+        title="More options">
+        <span data-icon="more-v"></span>
+      </button>
+    </div>
+    <div class="search">
+      <span class="search-ico" data-icon="search"></span>
+      <input id="q" type="search" placeholder="Search" aria-label="Search prompts and filenames" autocomplete="off"
+        disabled />
+      <button class="sbtn" type="button" data-act="filters" aria-label="Filtering and sorting options"
+        aria-expanded="false" title="Filtering and sorting options">
+        <span data-icon="filter"></span>
+      </button>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" type="button" data-act="pick" aria-label="Add media" title="Add media (choose folder)">
+        <span data-icon="plus"></span>
+      </button>
+      <button class="icon-btn" type="button" data-act="help" aria-label="Product help" title="Keyboard shortcuts">
+        <span data-icon="help"></span>
+      </button>
+      <button class="icon-btn" type="button" data-act="viewset" aria-label="Settings" aria-expanded="false"
+        title="View settings">
+        <span data-icon="tune"></span>
+      </button>
+      <button class="icon-btn" type="button" data-act="theme" aria-label="Theme" title="Theme">
+        <span data-icon="theme"></span>
+      </button>
+      <button class="icon-btn" type="button" data-act="menu" aria-label="More options" title="More options">
+        <span data-icon="more-v"></span>
+      </button>
+    </div>
+  </header>
+
+  <nav class="side" aria-label="Project navigation">
+    <div class="side-scroll">
+      <a href="#/projects" data-nav="projects" data-tip="Projects"><span data-icon="projects"></span><span
+          class="lbl">Projects</span></a>
+      <a href="#/photos" data-nav="photos" data-tip="All media"><span data-icon="photos"></span><span class="lbl">All
+          media</span></a>
+      <a href="#/videos" data-nav="videos" data-tip="Videos"><span data-icon="video"></span><span
+          class="lbl">Videos</span></a>
+      <a href="#/favs" data-nav="favs" data-tip="Favorites"><span data-icon="heart"></span><span
+          class="lbl">Favorites</span></a>
+      <hr />
+      <a href="#/albums" data-nav="albums" data-tip="Library"><span data-icon="folder"></span><span
+          class="lbl">Library</span></a>
+      <div class="lib" id="railCols" role="group" aria-label="Collections"></div>
+      <div class="lib" id="railLib" role="group" aria-label="Albums"></div>
+      <hr />
+      <button type="button" data-act="new-album" data-tip="New album" aria-label="New album">
+        <span data-icon="plus"></span><span class="lbl">New album</span>
+      </button>
+    </div>
+    <div class="side-bottom">
+      <button type="button" data-act="rail" aria-expanded="false" aria-label="Expand sidebar" data-tip="Expand sidebar">
+        <span data-icon="panel"></span><span class="lbl">Expand</span>
+      </button>
+    </div>
+  </nav>
+
+  <main id="main" class="main" tabindex="-1">
+    <div id="view">
+      <div class="boot-note">
+        <p>flow is taking a while to start.</p>
+        <p>If this message stays, the app files did not load. Check that the <code>assets</code> folder is in your
+          repository, that you are opening the site's own address, and then reload.</p>
       </div>
-      <div class="search">
-        <span class="search-ico" data-icon="search"></span>
-        <input
-          id="q"
-          type="search"
-          placeholder="Search"
-          aria-label="Search prompts and filenames"
-          autocomplete="off"
-          disabled
-        />
-        <button
-          class="sbtn"
-          type="button"
-          data-act="filters"
-          aria-label="Filtering and sorting options"
-          aria-expanded="false"
-          title="Filtering and sorting options"
-        >
-          <span data-icon="filter"></span>
-        </button>
-      </div>
-      <div class="top-actions">
-        <button class="icon-btn" type="button" data-act="pick" aria-label="Add media" title="Add media (choose folder)">
-          <span data-icon="plus"></span>
-        </button>
-        <button class="icon-btn" type="button" data-act="help" aria-label="Product help" title="Keyboard shortcuts">
-          <span data-icon="help"></span>
-        </button>
-        <button class="icon-btn" type="button" data-act="viewset" aria-label="Settings" aria-expanded="false" title="View settings">
-          <span data-icon="tune"></span>
-        </button>
-        <button class="icon-btn" type="button" data-act="theme" aria-label="Theme" title="Theme">
-          <span data-icon="theme"></span>
-        </button>
-        <button class="icon-btn" type="button" data-act="menu" aria-label="More options" title="More options">
-          <span data-icon="more-v"></span>
-        </button>
-      </div>
-    </header>
+      <h1 class="sr-only">Your Flow photos, in your browser.</h1>
+      <p class="sr-only">A private viewer for your Google Flow Takeout export. Choose the folder and browse your
+        generated and uploaded images and videos with their prompts and dates. Nothing is uploaded, everything is read
+        on your device.</p>
+    </div>
+  </main>
 
-    <nav class="side" aria-label="Project navigation">
-      <div class="side-scroll">
-        <a href="#/projects" data-nav="projects" data-tip="Projects"
-          ><span data-icon="projects"></span><span class="lbl">Projects</span></a
-        >
-        <a href="#/photos" data-nav="photos" data-tip="All media"
-          ><span data-icon="photos"></span><span class="lbl">All media</span></a
-        >
-        <a href="#/videos" data-nav="videos" data-tip="Videos"
-          ><span data-icon="video"></span><span class="lbl">Videos</span></a
-        >
-        <a href="#/favs" data-nav="favs" data-tip="Favorites"
-          ><span data-icon="heart"></span><span class="lbl">Favorites</span></a
-        >
-        <hr />
-        <a href="#/albums" data-nav="albums" data-tip="Library"
-          ><span data-icon="folder"></span><span class="lbl">Library</span></a
-        >
-        <div class="lib" id="railCols" role="group" aria-label="Collections"></div>
-        <div class="lib" id="railLib" role="group" aria-label="Albums"></div>
-        <hr />
-        <button type="button" data-act="new-album" data-tip="New album" aria-label="New album">
-          <span data-icon="plus"></span><span class="lbl">New album</span>
-        </button>
-      </div>
-      <div class="side-bottom">
-        <button
-          type="button"
-          data-act="rail"
-          aria-expanded="false"
-          aria-label="Expand sidebar"
-          data-tip="Expand sidebar"
-        >
-          <span data-icon="panel"></span><span class="lbl">Expand</span>
-        </button>
-      </div>
-    </nav>
+  <nav class="bottombar" aria-label="Sections">
+    <a href="#/projects" data-nav="projects"><span data-icon="projects"></span>Projects</a>
+    <a href="#/photos" data-nav="photos"><span data-icon="photos"></span>Photos</a>
+    <a href="#/favs" data-nav="favs"><span data-icon="heart"></span>Favorites</a>
+    <a href="#/albums" data-nav="albums"><span data-icon="folder"></span>Albums</a>
+  </nav>
 
-    <main id="main" class="main" tabindex="-1"><div id="view"><h1 class="sr-only">Your Flow photos, in your browser.</h1><p class="sr-only">A private viewer for your Google Flow Takeout export. Choose the folder and browse your generated and uploaded images and videos with their prompts and dates. Nothing is uploaded, everything is read on your device.</p></div></main>
+  <dialog id="viewer" class="viewer" aria-label="Block viewer"></dialog>
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="progress" class="progress" hidden></div>
+  <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 
-    <nav class="bottombar" aria-label="Sections">
-      <a href="#/projects" data-nav="projects"
-        ><span data-icon="projects"></span>Projects</a
-      >
-      <a href="#/photos" data-nav="photos"
-        ><span data-icon="photos"></span>Photos</a
-      >
-      <a href="#/favs" data-nav="favs"
-        ><span data-icon="heart"></span>Favorites</a
-      >
-      <a href="#/albums" data-nav="albums"
-        ><span data-icon="folder"></span>Albums</a
-      >
-    </nav>
+  <input type="file" id="fileFallback" webkitdirectory multiple hidden />
+  <script src="assets/js/app.js"></script>
+</body>
 
-    <dialog id="viewer" class="viewer" aria-label="Block viewer"></dialog>
-    <dialog id="dialog" class="dialog" aria-labelledby="dialog-title"></dialog>
-    <div id="progress" class="progress" hidden></div>
-    <div id="live" class="sr-only" role="status" aria-live="polite"></div>
-    <div
-      id="toast"
-      class="toast"
-      popover="manual"
-      role="status"
-      aria-live="polite"
-    ></div>
-
-    <input type="file" id="fileFallback" webkitdirectory multiple hidden />
-    <script src="assets/js/app.js"></script>
-  </body>
 </html>

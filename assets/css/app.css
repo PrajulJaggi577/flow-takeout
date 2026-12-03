@@ -29,8 +29,7 @@
 }
 
 :root {
-  --font: 'Google Sans', 'Inter', system-ui, -apple-system, 'Segoe UI',
-    Helvetica, Arial, sans-serif;
+  --font: 'Google Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
   --r: 4px;
   --s: 8px;
   --pad: 16px;
@@ -85,7 +84,7 @@
 
 body {
   margin: 0;
-  font: var(--t-body) / 1.4 var(--font);
+  font: var(--t-body)/1.4 var(--font);
   background: var(--bg);
   color: var(--ink);
 }
@@ -296,7 +295,7 @@ p {
   cursor: pointer;
 }
 
-.seg button + button {
+.seg button+button {
   border-left: 0;
 }
 
@@ -568,7 +567,7 @@ select,
   padding-bottom: 8px;
 }
 
-.page .tiles:not(.tiles-lg) > .tile {
+.page .tiles:not(.tiles-lg)>.tile {
   flex: 0 0 220px;
 }
 
@@ -852,7 +851,7 @@ select,
   gap: 4px;
 }
 
-.field > span {
+.field>span {
   color: var(--ink-2);
   font-size: var(--t-cap);
 }
@@ -868,7 +867,7 @@ select,
   list-style: none;
 }
 
-.menu li + li {
+.menu li+li {
   border-top: 1px solid var(--line);
 }
 
@@ -1366,7 +1365,7 @@ select,
   gap: 12px;
 }
 
-.vsec-body > .btn {
+.vsec-body>.btn {
   justify-self: start;
 }
 
@@ -1606,7 +1605,7 @@ select,
   margin: 0;
 }
 
-.filters-body .field > span {
+.filters-body .field>span {
   color: var(--ink-2);
   font-size: var(--t-cap);
   font-weight: 500;
@@ -1669,7 +1668,7 @@ select,
    3. desktop: min-width 761px
    ========================================================================== */
 /* an open filter panel: no top margin, lifted shadow (was set identically at both breakpoints) */
-.filters[open] > .filters-body {
+.filters[open]>.filters-body {
   margin-top: 0;
   box-shadow: var(--shadow);
 }
@@ -1720,11 +1719,7 @@ select,
 
   .viewer .vtop {
     padding: 16px 20px;
-    background: linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 0.7),
-      rgba(0, 0, 0, 0)
-    );
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
   }
 
   .vtop .btn {
@@ -1755,7 +1750,7 @@ select,
     min-height: 24px;
   }
 
-  .filters[open] > .filters-body {
+  .filters[open]>.filters-body {
     position: absolute;
     top: calc(100% + 8px);
     left: 0;
@@ -1763,7 +1758,7 @@ select,
     width: 560px;
   }
 
-  .filters.view[open] > .filters-body {
+  .filters.view[open]>.filters-body {
     width: max-content;
   }
 }
@@ -1856,7 +1851,7 @@ select,
     padding: 4px var(--pad) 12px;
   }
 
-  .toolbar > * {
+  .toolbar>* {
     flex: none;
   }
 
@@ -1903,7 +1898,7 @@ select,
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  .filters[open] > .filters-body {
+  .filters[open]>.filters-body {
     position: fixed;
     left: 12px;
     right: 12px;
@@ -1916,6 +1911,7 @@ select,
    5. touch: pointer coarse, 44px targets
    ========================================================================== */
 @media (pointer: coarse) {
+
   .btn,
   .seg button,
   select,
@@ -1972,6 +1968,7 @@ select,
    6. hover: pointer fine with hover, captions float over the photo
    ========================================================================== */
 @media (hover: hover) and (pointer: fine) {
+
   .block:hover .cap,
   .block:focus-within .cap {
     opacity: 1;
@@ -2065,6 +2062,7 @@ select,
   color: var(--ink-2);
   font-size: var(--t-body);
 }
+
 /* ==========================================================================
    7. Flow look: black canvas, icon rail, glass pills, rounded tiles.
    This layer sits last on purpose; it restyles the shell and the tiles
@@ -2645,6 +2643,7 @@ body[data-page='projects'] .channel-actions {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .side,
   .main,
   .tile .mosaic img,
@@ -2738,7 +2737,7 @@ body[data-page='projects'] .channel-actions {
   }
 }
 
-.filters.view[open] > .filters-body {
+.filters.view[open]>.filters-body {
   display: grid;
   gap: 14px;
   width: 272px;
@@ -2757,7 +2756,7 @@ body[data-page='projects'] .channel-actions {
   flex: 1;
 }
 
-.filters-body .field > span {
+.filters-body .field>span {
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 500;
@@ -2924,7 +2923,7 @@ body:not([data-page='projects']):not(:not([data-page])) .wordmark {
 }
 
 /* the filter and view panels open from the header buttons */
-.filters > summary {
+.filters>summary {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -2946,14 +2945,14 @@ body:not([data-page='projects']):not(:not([data-page])) .wordmark {
     position: static;
   }
 
-  .filters[open] > .filters-body {
+  .filters[open]>.filters-body {
     position: fixed;
     top: calc(var(--top) - 8px);
     z-index: 40;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
   }
 
-  .filters:not(.view)[open] > .filters-body {
+  .filters:not(.view)[open]>.filters-body {
     left: 50%;
     display: grid;
     gap: 14px;
@@ -2962,7 +2961,7 @@ body:not([data-page='projects']):not(:not([data-page])) .wordmark {
     transform: translateX(-50%);
   }
 
-  .filters.view[open] > .filters-body {
+  .filters.view[open]>.filters-body {
     right: 72px;
     left: auto;
     transform: none;
@@ -3115,6 +3114,7 @@ body:not([data-page='projects']):not(:not([data-page])) .wordmark {
 }
 
 @media (max-width: 760px) {
+
   .ptitle,
   .kebab,
   .wordmark {
@@ -3181,9 +3181,11 @@ body:not([data-page='projects']):not(:not([data-page])) .wordmark {
     padding: 0 10px;
     font-size: 13px;
   }
+
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .sw,
   .sw::after,
   .icon-btn {
@@ -3215,13 +3217,14 @@ body:not([data-page='projects']):not(:not([data-page])) .wordmark {
   overflow: visible;
 }
 
-.page .tiles:not(.tiles-lg) > .tile,
+.page .tiles:not(.tiles-lg)>.tile,
 .rail .tile {
   flex: none;
 }
 
 /* project navigation stays a vertical list, on phones too */
 @media (max-width: 760px) {
+
   .page .tiles:not(.tiles-lg),
   .rail {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3415,6 +3418,7 @@ body {
 }
 
 @media (max-width: 760px) {
+
   .selbar,
   .progress {
     bottom: 92px;
@@ -3437,6 +3441,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .sb-btn,
   .pb i {
     transition: none;
@@ -3590,10 +3595,7 @@ body:not(.has-lib) .main {
 
 /* home: three columns from about 1100px, like Flow */
 .tiles-lg {
-  grid-template-columns: repeat(
-    auto-fill,
-    minmax(clamp(340px, 28vw, 520px), 1fr)
-  );
+  grid-template-columns: repeat(auto-fill, minmax(clamp(340px, 28vw, 520px), 1fr));
 }
 
 /* touch: selecting is one button away, not a hidden long press */
@@ -3673,7 +3675,7 @@ dialog[open] {
 }
 
 /* a closed card takes no space and has no targets */
-.filters:not([open]) > .filters-body {
+.filters:not([open])>.filters-body {
   display: none;
 }
 
@@ -3685,12 +3687,12 @@ dialog[open] {
   overflow: hidden;
 }
 
-.crumbs > * {
+.crumbs>* {
   flex: none;
   white-space: nowrap;
 }
 
-.crumbs > *:last-child {
+.crumbs>*:last-child {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -3713,7 +3715,7 @@ dialog[open] {
 /* the current page is named in the header on wide screens, so the crumb
    trail stops at its parent */
 @media (min-width: 761px) {
-  .crumbs > :nth-last-child(-n + 2) {
+  .crumbs> :nth-last-child(-n + 2) {
     display: none;
   }
 
@@ -3816,6 +3818,7 @@ dialog[open] {
 
 /* touch: every control is at least 44 px */
 @media (pointer: coarse) {
+
   .icon-btn,
   .home-btn,
   .top-actions .icon-btn {
@@ -3875,7 +3878,7 @@ dialog[open] {
     background: rgba(0, 0, 0, 0.55);
   }
 
-  .filters[open] > .filters-body {
+  .filters[open]>.filters-body {
     position: fixed;
     right: 0;
     bottom: 0;
@@ -3894,7 +3897,7 @@ dialog[open] {
     transform: none;
   }
 
-  .filters[open] > .filters-body::before {
+  .filters[open]>.filters-body::before {
     content: '';
     justify-self: center;
     width: 40px;
@@ -3969,6 +3972,7 @@ dialog[open] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .icon-btn:hover:not(:disabled),
   .home-btn:hover,
   .chip:hover,
@@ -3979,6 +3983,7 @@ dialog[open] {
 }
 
 @media (max-height: 520px) and (pointer: fine) {
+
   .side a,
   .side button {
     height: 40px;
@@ -4005,9 +4010,10 @@ dialog[open] {
 }
 
 @media (max-width: 760px) {
-  .filters[open] > .filters-body,
-  .filters.view[open] > .filters-body,
-  .filters:not(.view)[open] > .filters-body {
+
+  .filters[open]>.filters-body,
+  .filters.view[open]>.filters-body,
+  .filters:not(.view)[open]>.filters-body {
     right: 0;
     left: 0;
     width: auto;
@@ -4131,82 +4137,82 @@ dialog[open] {
   animation-delay: calc(var(--i, 0) * 28ms);
 }
 
-.entering .tiles-lg > .tile,
-.entering .tiles > .tile,
-.entering .chips > .chip,
+.entering .tiles-lg>.tile,
+.entering .tiles>.tile,
+.entering .chips>.chip,
 .entering .channel-head {
   animation: lift-in 0.55s var(--ease-lift) both;
 }
 
-.entering .tiles-lg > .tile:nth-child(1),
-.entering .tiles > .tile:nth-child(1),
-.entering .chips > .chip:nth-child(1) {
+.entering .tiles-lg>.tile:nth-child(1),
+.entering .tiles>.tile:nth-child(1),
+.entering .chips>.chip:nth-child(1) {
   animation-delay: 55ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(2),
-.entering .tiles > .tile:nth-child(2),
-.entering .chips > .chip:nth-child(2) {
+.entering .tiles-lg>.tile:nth-child(2),
+.entering .tiles>.tile:nth-child(2),
+.entering .chips>.chip:nth-child(2) {
   animation-delay: 110ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(3),
-.entering .tiles > .tile:nth-child(3),
-.entering .chips > .chip:nth-child(3) {
+.entering .tiles-lg>.tile:nth-child(3),
+.entering .tiles>.tile:nth-child(3),
+.entering .chips>.chip:nth-child(3) {
   animation-delay: 165ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(4),
-.entering .tiles > .tile:nth-child(4),
-.entering .chips > .chip:nth-child(4) {
+.entering .tiles-lg>.tile:nth-child(4),
+.entering .tiles>.tile:nth-child(4),
+.entering .chips>.chip:nth-child(4) {
   animation-delay: 220ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(5),
-.entering .tiles > .tile:nth-child(5),
-.entering .chips > .chip:nth-child(5) {
+.entering .tiles-lg>.tile:nth-child(5),
+.entering .tiles>.tile:nth-child(5),
+.entering .chips>.chip:nth-child(5) {
   animation-delay: 275ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(6),
-.entering .tiles > .tile:nth-child(6),
-.entering .chips > .chip:nth-child(6) {
+.entering .tiles-lg>.tile:nth-child(6),
+.entering .tiles>.tile:nth-child(6),
+.entering .chips>.chip:nth-child(6) {
   animation-delay: 330ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(7),
-.entering .tiles > .tile:nth-child(7),
-.entering .chips > .chip:nth-child(7) {
+.entering .tiles-lg>.tile:nth-child(7),
+.entering .tiles>.tile:nth-child(7),
+.entering .chips>.chip:nth-child(7) {
   animation-delay: 385ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(8),
-.entering .tiles > .tile:nth-child(8),
-.entering .chips > .chip:nth-child(8) {
+.entering .tiles-lg>.tile:nth-child(8),
+.entering .tiles>.tile:nth-child(8),
+.entering .chips>.chip:nth-child(8) {
   animation-delay: 440ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(9),
-.entering .tiles > .tile:nth-child(9),
-.entering .chips > .chip:nth-child(9) {
+.entering .tiles-lg>.tile:nth-child(9),
+.entering .tiles>.tile:nth-child(9),
+.entering .chips>.chip:nth-child(9) {
   animation-delay: 495ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(10),
-.entering .tiles > .tile:nth-child(10),
-.entering .chips > .chip:nth-child(10) {
+.entering .tiles-lg>.tile:nth-child(10),
+.entering .tiles>.tile:nth-child(10),
+.entering .chips>.chip:nth-child(10) {
   animation-delay: 550ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(11),
-.entering .tiles > .tile:nth-child(11),
-.entering .chips > .chip:nth-child(11) {
+.entering .tiles-lg>.tile:nth-child(11),
+.entering .tiles>.tile:nth-child(11),
+.entering .chips>.chip:nth-child(11) {
   animation-delay: 550ms;
 }
 
-.entering .tiles-lg > .tile:nth-child(12),
-.entering .tiles > .tile:nth-child(12),
-.entering .chips > .chip:nth-child(12) {
+.entering .tiles-lg>.tile:nth-child(12),
+.entering .tiles>.tile:nth-child(12),
+.entering .chips>.chip:nth-child(12) {
   animation-delay: 550ms;
 }
 
@@ -4222,14 +4228,12 @@ dialog[open] {
 }
 
 .frame:not(.ready):not(.nofile) {
-  background: linear-gradient(110deg, #151515 30%, #202020 50%, #151515 70%) 0 0 /
-    200% 100%;
+  background: linear-gradient(110deg, #151515 30%, #202020 50%, #151515 70%) 0 0 / 200% 100%;
   animation: shimmer 1.5s linear infinite;
 }
 
 :root[data-theme='light'] .frame:not(.ready):not(.nofile) {
-  background: linear-gradient(110deg, #e6e8ea 30%, #f3f4f5 50%, #e6e8ea 70%) 0 0 /
-    200% 100%;
+  background: linear-gradient(110deg, #e6e8ea 30%, #f3f4f5 50%, #e6e8ea 70%) 0 0 / 200% 100%;
 }
 
 .mosaic .cell img {
@@ -4243,8 +4247,7 @@ dialog[open] {
 
 /* hover: things lift, press: they settle */
 .frame {
-  transition: transform 0.45s var(--ease-lift),
-    box-shadow 0.45s var(--ease-lift);
+  transition: transform 0.45s var(--ease-lift), box-shadow 0.45s var(--ease-lift);
 }
 
 .block .cap {
@@ -4271,8 +4274,7 @@ dialog[open] {
   }
 
   .tile {
-    transition: transform 0.45s var(--ease-lift),
-      box-shadow 0.45s var(--ease-lift);
+    transition: transform 0.45s var(--ease-lift), box-shadow 0.45s var(--ease-lift);
   }
 
   .tile:hover {
@@ -4296,8 +4298,7 @@ dialog[open] {
 }
 
 .btn {
-  transition: background 0.2s var(--ease-soft), transform 0.35s var(--ease-lift),
-    opacity 0.2s;
+  transition: background 0.2s var(--ease-soft), transform 0.35s var(--ease-lift), opacity 0.2s;
 }
 
 /* selecting: the circle pops, the photo presses in, the bar rises */
@@ -4315,8 +4316,8 @@ dialog[open] {
 }
 
 .frame img {
-  transition: opacity 0.4s var(--ease-soft), transform 0.5s var(--ease-lift),
-    scale 0.35s var(--ease-lift), border-radius 0.35s var(--ease-lift);
+  transition: opacity 0.4s var(--ease-soft), transform 0.5s var(--ease-lift), scale 0.35s var(--ease-lift),
+    border-radius 0.35s var(--ease-lift);
 }
 
 .selbar:not([hidden]),
@@ -4325,12 +4326,12 @@ dialog[open] {
 }
 
 /* cards and sheets */
-.filters[open] > .filters-body {
+.filters[open]>.filters-body {
   animation: card-in 0.24s var(--ease-lift);
 }
 
 @media (max-width: 760px) {
-  .filters[open] > .filters-body {
+  .filters[open]>.filters-body {
     animation: sheet-in 0.4s var(--ease-lift);
   }
 
@@ -4399,43 +4400,43 @@ dialog[open] {
 }
 
 /* the intro: a column that settles in, and a quiet wall of tiles that keeps drifting */
-.intro > * {
+.intro>* {
   animation: rise 0.8s var(--ease-lift) both;
 }
 
-.intro > :nth-child(1) {
+.intro> :nth-child(1) {
   animation-delay: 130ms;
 }
 
-.intro > :nth-child(2) {
+.intro> :nth-child(2) {
   animation-delay: 200ms;
 }
 
-.intro > :nth-child(3) {
+.intro> :nth-child(3) {
   animation-delay: 270ms;
 }
 
-.intro > :nth-child(4) {
+.intro> :nth-child(4) {
   animation-delay: 340ms;
 }
 
-.intro > :nth-child(5) {
+.intro> :nth-child(5) {
   animation-delay: 410ms;
 }
 
-.intro > :nth-child(6) {
+.intro> :nth-child(6) {
   animation-delay: 480ms;
 }
 
-.intro > :nth-child(7) {
+.intro> :nth-child(7) {
   animation-delay: 550ms;
 }
 
-.intro > :nth-child(8) {
+.intro> :nth-child(8) {
   animation-delay: 620ms;
 }
 
-.intro > :nth-child(9) {
+.intro> :nth-child(9) {
   animation-delay: 690ms;
 }
 
@@ -4478,6 +4479,7 @@ dialog[open] {
   background: linear-gradient(#3c1e46, #e68c5a);
   animation-duration: 18s;
 }
+
 .intro-wall .w2 {
   left: 36%;
   top: 14%;
@@ -4486,6 +4488,7 @@ dialog[open] {
   animation-duration: 15s;
   animation-delay: -4s;
 }
+
 .intro-wall .w3 {
   left: 66%;
   top: 6%;
@@ -4494,6 +4497,7 @@ dialog[open] {
   animation-duration: 21s;
   animation-delay: -9s;
 }
+
 .intro-wall .w4 {
   left: 6%;
   top: 58%;
@@ -4502,6 +4506,7 @@ dialog[open] {
   animation-duration: 16s;
   animation-delay: -6s;
 }
+
 .intro-wall .w5 {
   left: 36%;
   top: 48%;
@@ -4510,6 +4515,7 @@ dialog[open] {
   animation-duration: 19s;
   animation-delay: -2s;
 }
+
 .intro-wall .w6 {
   left: 66%;
   top: 48%;
@@ -4583,6 +4589,7 @@ dialog[open] {
 
 /* reduced motion: still, with every state change kept as colour */
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {
@@ -4645,4 +4652,33 @@ dialog[open] {
 
 .drop-hint code {
   white-space: nowrap;
+}
+
+/* If the app never starts, this note explains why. It only appears after a wait;
+   a working app replaces it in well under a second. Without the stylesheet it
+   shows at once. */
+.boot-note {
+  max-width: 520px;
+  margin: 96px auto;
+  padding: 0 24px;
+  color: var(--ink-2);
+  opacity: 0;
+  animation: boot-show 0s 4s forwards;
+}
+
+.boot-note p {
+  margin: 0 0 12px;
+}
+
+@keyframes boot-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-note {
+    animation-duration: 0.001ms !important;
+    animation-delay: 4s !important;
+  }
 }
