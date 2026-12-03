@@ -60,7 +60,7 @@ assets/
 docs/
   DESIGN.md              motion and design notes
 README.md, LICENSE
-.editorconfig, .gitattributes, .gitignore
+.editorconfig, .gitattributes, .gitignore   (.gitignore keeps Takeout exports out of the repo)
 ```
 
 There is no build step: open `index.html` through any static file server (for example `python3 -m http.server`) and it runs.

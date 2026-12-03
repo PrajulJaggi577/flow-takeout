@@ -1,14 +1,56 @@
+# Your own data. This app is for private photos, so a Takeout export must never
+# end up in the repository (or on the public site).
+Takeout/
+takeout/
+takeout-*/
+takeout-*.zip
+takeout-*.tgz
+/Flow/
+**/Flow/media/
+
+# Archives and patches made while working on the project
+*.zip
+*.patch
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
 # macOS and Windows
 .DS_Store
+.AppleDouble
+.Spotlight-V100
+.Trashes
 Thumbs.db
+ehthumbs.db
 desktop.ini
+$RECYCLE.BIN/
 
-# editors
+# Editors
 .vscode/
 .idea/
 *.swp
+*~
+*.sublime-*
 
-# tooling and test output
+# Node and tooling, if you add any later
 node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+.eslintcache
+.cache/
+
+# Test and review output
 .jury/
+playwright-report/
+test-results/
+coverage/
 *.log
+
+# Local scratch
+tmp/
+scratch/
